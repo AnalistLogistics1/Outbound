@@ -1191,30 +1191,36 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       sheet.getRow(currentRow).height = 14;
       const filaInicioFotos = currentRow + 1; // Fila Excel (1-based) donde inicia la 1ra línea de fotos
 
-      // 5 bloques horizontales delimitados por celdas exactas (tlCol -> brCol) con margen entre columnas:
-      // Slot 0: B..C | Slot 1: D | Slot 2: E..G | Slot 3: H..J | Slot 4: K..L
-      const slotsColumnas = [
-        { tlCol: 1.06, brCol: 2.94 },   // Col B - C
-        { tlCol: 3.04, brCol: 3.96 },   // Col D
-        { tlCol: 4.06, brCol: 6.94 },   // Col E - G
-        { tlCol: 7.05, brCol: 9.95 },   // Col H - J
-        { tlCol: 10.05, brCol: 11.95 }  // Col K - L
-      ];
+      // Calcular posición exacta en píxeles de 5 slots idénticos a lo largo de las columnas B..L (1,301 px)
+      const anchosPxCols = sheet.columns.map((c) => Math.round((c.width || 10) * 7 + 5));
+      const offsetsDesdeColB = [4, 264, 524, 784, 1044]; // 5 bloques de 260 px c/u (240 px foto + 20 px margen)
+      const columnasAncla = offsetsDesdeColB.map((targetPx) => {
+        let acumPx = 0;
+        for (let cIdx = 1; cIdx < anchosPxCols.length; cIdx++) {
+          const wCol = anchosPxCols[cIdx];
+          if (acumPx + wCol > targetPx) {
+            return Number((cIdx + (targetPx - acumPx) / wCol).toFixed(3));
+          }
+          acumPx += wCol;
+        }
+        return 10.04;
+      });
 
-      const colsPorFila = slotsColumnas.length; // 5 fotos por línea horizontal
-      const filasImagen = 8; // Cada foto ocupa exactamente 8 filas de alto (18pt c/u = 144pt)
-      const filasSeparador = 1; // 1 fila completamente vacía debajo de cada línea de fotos
-      const filasPorBloqueFoto = filasImagen + filasSeparador; // 9 filas por bloque
+      const colsPorFila = columnasAncla.length; // 5 fotos por línea horizontal
+      const imgW = 240; // Ancho fijo estandarizado idéntico para todas las fotos
+      const imgH = 162; // Alto fijo estandarizado idéntico (121.5 pt)
+      const filasImagen = 9; // 9 filas x 18 pt = 162 pt (216 px) > 162 px de imagen
+      const filasSeparador = 1; // 1 fila vacía de separación entre líneas de fotos
+      const filasPorBloqueFoto = filasImagen + filasSeparador; // 10 filas por bloque
 
       const totalLineasFotos = Math.ceil(fotosOrdenadas.length / colsPorFila);
 
-      // Configurar alturas explícitas: 8 filas de foto (18pt) + 1 fila separadora (14pt)
       for (let linea = 0; linea < totalLineasFotos; linea++) {
         const inicioLinea1Based = filaInicioFotos + linea * filasPorBloqueFoto;
         for (let offset = 0; offset < filasImagen; offset++) {
           sheet.getRow(inicioLinea1Based + offset).height = 18;
         }
-        sheet.getRow(inicioLinea1Based + filasImagen).height = 14;
+        sheet.getRow(inicioLinea1Based + filasImagen).height = 16;
       }
 
       for (let i = 0; i < fotosOrdenadas.length; i++) {
@@ -1222,15 +1228,12 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
         const colSlot = i % colsPorFila;
         const rowSlot = Math.floor(i / colsPorFila);
 
-        const slotCol = slotsColumnas[colSlot];
+        const tlCol = columnasAncla[colSlot];
         const filaAncla1Based = filaInicioFotos + rowSlot * filasPorBloqueFoto;
-        const filaInicio0Based = filaAncla1Based - 1;
-
-        const tlRow = filaInicio0Based + 0.08;
-        const brRow = filaInicio0Based + filasImagen - 0.08;
+        const tlRow = filaAncla1Based - 1 + 0.08;
 
         // Nota discreta en la celda superior izquierda del bloque con el SKU completo
-        const anchorCell = sheet.getCell(filaAncla1Based, Math.floor(slotCol.tlCol) + 1);
+        const anchorCell = sheet.getCell(filaAncla1Based, Math.floor(tlCol) + 1);
         if (!anchorCell.note) {
           anchorCell.note = `ITEM #${fObj.item_nro} - SKU: ${fObj.sku}`;
         }
@@ -1238,10 +1241,10 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
         try {
           const buf = await generarImagenConBadgeItem(fObj.foto_url, fObj.item_nro);
           const imgId = workbook.addImage({ buffer: buf, extension: "jpeg" });
-          // Anclaje de dos celdas (tl -> br): impide matemáticamente cualquier superposición
+          // Tamaño fijo estandarizado (ext) + cuadrícula de 10 filas: sin estiramientos ni superposición
           sheet.addImage(imgId, {
-            tl: { col: slotCol.tlCol, row: tlRow },
-            br: { col: slotCol.brCol, row: brRow },
+            tl: { col: tlCol, row: tlRow },
+            ext: { width: imgW, height: imgH },
             editAs: "oneCell"
           });
         } catch (e) {
@@ -1607,7 +1610,8 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
         format: "a4"
       });
       let paginaGlobalImpresion = 0;
-      const archivosGuardados = [];
+      let totalNoMedicoPdf = 0;
+      let totalMedicoConRsPdf = 0;
 
       canvasDoc.classList.add("is-export-mode");
       const renderScale = 2;
@@ -1732,6 +1736,12 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
 
         const pdfArrayBuffer = pdf.output("arraybuffer");
 
+        if (carpetaTipoPdf === "MEDICO CON RS") {
+          totalMedicoConRsPdf++;
+        } else {
+          totalNoMedicoPdf++;
+        }
+
         if (dirMes) {
           if (!dirsClasificacionPdf[carpetaTipoPdf]) {
             dirsClasificacionPdf[carpetaTipoPdf] = await dirMes.getDirectoryHandle(
@@ -1747,10 +1757,8 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
           const writable = await fileHandle.createWritable();
           await writable.write(pdfArrayBuffer);
           await writable.close();
-          archivosGuardados.push(`• ${nombreCarpetaMes}\\${carpetaTipoPdf}\\${nombrePdf}`);
         } else {
           zipFallback.file(`${nombreCarpetaMes}/${carpetaTipoPdf}/${nombrePdf}`, pdfArrayBuffer);
-          archivosGuardados.push(`• ${nombreCarpetaMes}/${carpetaTipoPdf}/${nombrePdf}`);
         }
       }
       canvasDoc.classList.remove("is-export-mode");
@@ -1769,9 +1777,13 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       if (modalEstadoProceso) modalEstadoProceso.style.display = "none";
 
       const cantidadPdfs = hojasGeneradas.length;
+      const resumenCarpetas = [];
+      if (totalNoMedicoPdf > 0) resumenCarpetas.push(`• NO MEDICO: ${totalNoMedicoPdf} PDF(s)`);
+      if (totalMedicoConRsPdf > 0) resumenCarpetas.push(`• MEDICO CON RS: ${totalMedicoConRsPdf} PDF(s)`);
+
       const deseaImprimir = await mostrarConfirmacionConLogo(
         "PDFs Guardados Correctamente",
-        `Se guardaron ${cantidadPdfs} PDF(s) en:\n${archivosGuardados.join("\n")}\n\n¿DESEA IMPRIMIR LOS ${cantidadPdfs} PDFs?`,
+        `Carpeta: ${nombreCarpetaMes}\nTotal generados: ${cantidadPdfs} PDF(s)\n${resumenCarpetas.join("\n")}\n\n¿DESEA IMPRIMIR LOS ${cantidadPdfs} PDFs?`,
         "Sí"
       );
 
@@ -2665,12 +2677,14 @@ mostrarCompletado(
   }
 
   // =========================================================================
-  // 13. BOTÓN: CONSOLIDAR DATOS (APPEND SEGURO EN NO MEDICO / MEDICO SIN RS)
+  // 13. BOTÓN: CONSOLIDAR DATOS (APPEND SEGURO EN AMBOS CONSOLIDADOS 2026)
   // =========================================================================
   const RUTA_LOCAL_1 =
     "C:\\Users\\AH2NAZZ\\3M\\DC ANDEAN REGION - 01. ACONDICIONADO\\09. REPORTES DE DISCREPANCIA\\CONSOLIDADO DE REPORTES DE DISCREPANCIAS 2026_LABELING.xlsx";
   const RUTA_LOCAL_2 =
     "C:\\Users\\AGHTBZZ\\OneDrive - 3M\\IV. PERU\\04. VAS\\01. ACONDICIONADO\\09. REPORTES DE DISCREPANCIA\\CONSOLIDADO DE REPORTES DE DISCREPANCIAS 2026_LABELING.xlsx";
+  const RUTA_LOCAL_NIVEL2_LABELING =
+    "C:\\Users\\AH2NAZZ\\3M\\Complaint Management Andean Region - NIVEL 2 - LABELING\\2026\\CONSOLIDADO DE REPORTES DE DISCREPANCIAS 2026_LABELING.xlsx";
 
   const NS_EXCEL = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
   const NS_XML = "http://www.w3.org/XML/1998/namespace";
@@ -2693,22 +2707,22 @@ mostrarCompletado(
     });
   }
 
-  async function guardarHandleConsolidado(handle) {
+  async function guardarHandleConsolidadoPorClave(clave, handle) {
     const db = await abrirDbHandleConsolidado();
     return new Promise((resolve, reject) => {
       const tx = db.transaction("handles", "readwrite");
-      tx.objectStore("handles").put(handle, "archivo_consolidado_labeling");
+      tx.objectStore("handles").put(handle, clave);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
   }
 
-  async function obtenerHandleConsolidadoGuardado() {
+  async function obtenerHandleConsolidadoPorClave(clave) {
     try {
       const db = await abrirDbHandleConsolidado();
       return await new Promise((resolve) => {
         const tx = db.transaction("handles", "readonly");
-        const req = tx.objectStore("handles").get("archivo_consolidado_labeling");
+        const req = tx.objectStore("handles").get(clave);
         req.onsuccess = () => resolve(req.result || null);
         req.onerror = () => resolve(null);
       });
@@ -2718,41 +2732,38 @@ mostrarCompletado(
   }
 
   async function obtenerArchivoDestinoConsolidado() {
-  if (!window.showOpenFilePicker) {
-    throw new Error(
-      "Tu navegador no soporta edición directa de archivos locales. Usa Chrome o Edge en PC."
-    );
-  }
-
-  let fileHandle = await obtenerHandleConsolidadoGuardado();
-  if (fileHandle) {
-    try {
-      let perm = await fileHandle.queryPermission({ mode: "readwrite" });
-      if (perm !== "granted") {
-        perm = await fileHandle.requestPermission({ mode: "readwrite" });
-      }
-      if (perm === "granted") {
-        // ⚠️ Se eliminó "await fileHandle.getFile();" (verificación descartada).
-        // queryPermission/requestPermission YA confirman que el handle sigue
-        // siendo válido, sin tocar el archivo. Llamar a getFile() aquí dejaba
-        // "cacheado" un estado que OneDrive invalidaba antes de la lectura
-        // real, provocando: "state cached in an interface object...".
-        return fileHandle;
-      }
-    } catch {
-      fileHandle = null;
+    if (!window.showOpenFilePicker) {
+      throw new Error(
+        "Tu navegador no soporta edición directa de archivos locales. Usa Chrome o Edge en PC."
+      );
     }
-  }
+
+    let fileHandle = await obtenerHandleConsolidadoPorClave("archivo_consolidado_labeling");
+    if (fileHandle) {
+      try {
+        let perm = await fileHandle.queryPermission({ mode: "readwrite" });
+        if (perm !== "granted") {
+          perm = await fileHandle.requestPermission({ mode: "readwrite" });
+        }
+        if (perm === "granted") {
+          return fileHandle;
+        }
+      } catch {
+        fileHandle = null;
+      }
+    }
+
     const confirmarSeleccion = await mostrarConfirmacionConLogo(
-      "Vincular Consolidado 2026 (OneDrive / SharePoint)",
-      `Seleccione su archivo existente:\nCONSOLIDADO DE REPORTES DE DISCREPANCIAS 2026_LABELING.xlsx\n\n• Ruta 1 (AH2NAZZ): ${RUTA_LOCAL_1}\n• Ruta 2 (AGHTBZZ): ${RUTA_LOCAL_2}\n\nEl sistema agregará solo las filas nuevas al final sin borrar lo existente.`,
-      "Seleccionar Archivo"
+      "Vincular Consolidado 1/2 (Acondicionado)",
+      `Seleccione el primer archivo existente:\nCONSOLIDADO DE REPORTES DE DISCREPANCIAS 2026_LABELING.xlsx\n\n• Ruta 1 (AH2NAZZ): ${RUTA_LOCAL_1}\n• Ruta 2 (AGHTBZZ): ${RUTA_LOCAL_2}\n\nSe agregará solo lo nuevo al final sin borrar lo existente.`,
+      "Seleccionar Archivo 1"
     );
 
     if (!confirmarSeleccion) return null;
 
     try {
       const [pickedHandle] = await window.showOpenFilePicker({
+        id: "m3m_consolidado_1",
         multiple: false,
         types: [
           {
@@ -2763,13 +2774,58 @@ mostrarCompletado(
           }
         ]
       });
-      await guardarHandleConsolidado(pickedHandle);
+      await guardarHandleConsolidadoPorClave("archivo_consolidado_labeling", pickedHandle);
       return pickedHandle;
     } catch {
       return null;
     }
   }
 
+  async function obtenerArchivoDestinoConsolidadoNivel2() {
+    if (!window.showOpenFilePicker) return null;
+
+    let fileHandle = await obtenerHandleConsolidadoPorClave("archivo_consolidado_labeling_nivel2");
+    if (fileHandle) {
+      try {
+        let perm = await fileHandle.queryPermission({ mode: "readwrite" });
+        if (perm !== "granted") {
+          perm = await fileHandle.requestPermission({ mode: "readwrite" });
+        }
+        if (perm === "granted") {
+          return fileHandle;
+        }
+      } catch {
+        fileHandle = null;
+      }
+    }
+
+    const confirmarSeleccion = await mostrarConfirmacionConLogo(
+      "Vincular Consolidado 2/2 (Nivel 2 - Labeling)",
+      `Seleccione ahora el segundo archivo existente:\nCONSOLIDADO DE REPORTES DE DISCREPANCIAS 2026_LABELING.xlsx\n\n• Ruta Nivel 2 Labeling:\n${RUTA_LOCAL_NIVEL2_LABELING}\n\nEl sistema guardará exactamente la misma información en ambos archivos.`,
+      "Seleccionar Archivo 2"
+    );
+
+    if (!confirmarSeleccion) return null;
+
+    try {
+      const [pickedHandle] = await window.showOpenFilePicker({
+        id: "m3m_consolidado_2_nivel2",
+        multiple: false,
+        types: [
+          {
+            description: "Excel Consolidado Nivel 2 Labeling (.xlsx)",
+            accept: {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"]
+            }
+          }
+        ]
+      });
+      await guardarHandleConsolidadoPorClave("archivo_consolidado_labeling_nivel2", pickedHandle);
+      return pickedHandle;
+    } catch {
+      return null;
+    }
+  }
   function colLetrasAIndice(colStr) {
     let n = 0;
     for (let i = 0; i < colStr.length; i++) {
@@ -3084,6 +3140,100 @@ mostrarCompletado(
     };
   }
 
+  async function escribirGruposEnArchivoConsolidado(fileHandle, gruposPorHoja, mesActual, fechaHoy) {
+    const file = await fileHandle.getFile();
+    const arrayBuffer = await file.arrayBuffer();
+    const zip = await JSZip.loadAsync(arrayBuffer);
+
+    const parser = new DOMParser();
+    const serializer = new XMLSerializer();
+    const resumen = [];
+
+    const normalizarFechaDDMMYYYY = (val) => {
+      const s = String(val || "").trim();
+      const iso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+      if (iso) {
+        return `${iso[3].padStart(2, "0")}/${iso[2].padStart(2, "0")}/${iso[1]}`;
+      }
+      const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+      if (m) {
+        const p1 = parseInt(m[1], 10);
+        const p2 = parseInt(m[2], 10);
+        const yyyy = m[3].length === 2 ? `20${m[3]}` : m[3];
+        if (p2 > 12 && p1 <= 12) {
+          return `${String(p2).padStart(2, "0")}/${String(p1).padStart(2, "0")}/${yyyy}`;
+        }
+        return `${String(p1).padStart(2, "0")}/${String(p2).padStart(2, "0")}/${yyyy}`;
+      }
+      return s;
+    };
+
+    for (const [nombreHojaObjetivo, listaFilas] of Object.entries(gruposPorHoja)) {
+      if (listaFilas.length === 0) continue;
+
+      const { rutaXml, nombreHojaReal } = await resolverRutaXmlHoja(zip, nombreHojaObjetivo);
+      const sheetZipFile = zip.file(rutaXml);
+      if (!sheetZipFile) {
+        throw new Error(`No se pudo leer la hoja "${nombreHojaReal}" (${rutaXml}).`);
+      }
+      const sheetXmlStr = await sheetZipFile.async("string");
+      const sheetDoc = parser.parseFromString(sheetXmlStr, "application/xml");
+      const sheetData = sheetDoc.getElementsByTagNameNS(NS_EXCEL, "sheetData")[0];
+      if (!sheetData) throw new Error(`No se encontró <sheetData> en "${nombreHojaReal}".`);
+
+      let filaActual = obtenerUltimaFilaDom(sheetData);
+      const filaInicio = filaActual + 1;
+
+      listaFilas.forEach((reg) => {
+        filaActual++;
+
+        const fechaTextoDDMMYYYY = normalizarFechaDDMMYYYY(reg.col_c_fecha || fechaHoy);
+        const serialVenc = fechaASerialExcel(reg.col_k_vencimiento);
+        const vencValido = typeof serialVenc === "number" && Number.isFinite(serialVenc);
+        const nroCorrelativo = String(reg.col_q_nro_reporte || "").trim().slice(0, 4);
+        const traspasoTxt = String(reg.col_d_traspaso || "").trim();
+        const stockTxt = String(reg.col_j_stock ?? "").trim().replace(",", ".");
+        const stockEsNum = stockTxt !== "" && Number.isFinite(Number(stockTxt));
+
+        const celdasConfig = [
+          { col: "A", val: mesActual, esNumero: false },
+          { col: "B", val: fechaTextoDDMMYYYY, esNumero: false },
+          { col: "C", val: nroCorrelativo, esNumero: false },
+          { col: "D", val: reg.col_e_embarque || "", esNumero: false },
+          { col: "E", val: reg.col_g_sku || "", esNumero: false },
+          { col: "F", val: reg.col_h_descripcion || "", esNumero: false },
+          { col: "G", val: reg.col_i_um || "", esNumero: false },
+          { col: "H", val: stockEsNum ? Number(stockTxt) : (reg.col_j_stock || ""), esNumero: stockEsNum },
+          { col: "I", val: reg.col_f_lote || "-", esNumero: false },
+          { col: "J", val: vencValido ? serialVenc : (reg.col_k_vencimiento || "-"), esNumero: vencValido },
+          { col: "K", val: traspasoTxt, esNumero: /^\d+$/.test(traspasoTxt) },
+          { col: "L", val: reg.col_l_cod_discrepancia || "", esNumero: false },
+          { col: "M", val: reg.col_m_desc_problema || "", esNumero: false }
+        ];
+
+        actualizarFilaConsolidado(sheetDoc, sheetData, filaActual, celdasConfig);
+      });
+
+      actualizarDimensionSegura(sheetDoc, sheetData, filaActual);
+      zip.file(rutaXml, serializer.serializeToString(sheetDoc));
+      resumen.push(`• ${nombreHojaReal}: ${listaFilas.length} fila(s) (filas ${filaInicio} a ${filaActual})`);
+    }
+
+    await eliminarCalcChain(zip);
+
+    const nuevoBlob = await zip.generateAsync({
+      type: "blob",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      compression: "DEFLATE"
+    });
+
+    const writable = await fileHandle.createWritable();
+    await writable.write(nuevoBlob);
+    await writable.close();
+
+    return resumen;
+  }
+
   if (btnConsolidarDatos) {
     btnConsolidarDatos.addEventListener("click", async () => {
       if (hojaRegistros.length === 0) {
@@ -3101,17 +3251,16 @@ mostrarCompletado(
       }
 
       try {
-        const fileHandle = await obtenerArchivoDestinoConsolidado();
-        if (!fileHandle) return;
+        const fileHandle1 = await obtenerArchivoDestinoConsolidado();
+        if (!fileHandle1) return;
+
+        const fileHandle2 = await obtenerArchivoDestinoConsolidadoNivel2();
+        if (!fileHandle2) return;
 
         mostrarCargando(
           "Consolidando Datos...",
-          "Agregando filas nuevas en NO MEDICO y MEDICO SIN RS preservando fórmulas y formato..."
+          "Guardando filas nuevas en ambos archivos Consolidado 2026 (Acondicionado y Nivel 2 - Labeling)..."
         );
-
-        const file = await fileHandle.getFile();
-        const arrayBuffer = await file.arrayBuffer();
-        const zip = await JSZip.loadAsync(arrayBuffer);
 
         const mesActual = obtenerMesActualEspanol();
         const fechaHoy = fechaHoyDDMMYYYY();
@@ -3120,7 +3269,6 @@ mostrarCompletado(
           (r) => String(r.col_e_embarque || "").trim() !== ""
         );
 
-        // Separar registros según la hoja destino real del libro
         const gruposPorHoja = {
           "NO MEDICO": filasValidas.filter(
             (r) => String(r.col_p_tipo_medico || "").trim().toUpperCase() !== "MEDICO SIN RS"
@@ -3130,97 +3278,29 @@ mostrarCompletado(
           )
         };
 
-        const parser = new DOMParser();
-        const serializer = new XMLSerializer();
-        const resumen = [];
+        const resumen1 = await escribirGruposEnArchivoConsolidado(
+          fileHandle1,
+          gruposPorHoja,
+          mesActual,
+          fechaHoy
+        );
 
-        for (const [nombreHojaObjetivo, listaFilas] of Object.entries(gruposPorHoja)) {
-          if (listaFilas.length === 0) continue;
-
-          const { rutaXml, nombreHojaReal } = await resolverRutaXmlHoja(zip, nombreHojaObjetivo);
-          const sheetZipFile = zip.file(rutaXml);
-          if (!sheetZipFile) {
-            throw new Error(`No se pudo leer la hoja "${nombreHojaReal}" (${rutaXml}).`);
-          }
-          const sheetXmlStr = await sheetZipFile.async("string");
-          const sheetDoc = parser.parseFromString(sheetXmlStr, "application/xml");
-          const sheetData = sheetDoc.getElementsByTagNameNS(NS_EXCEL, "sheetData")[0];
-          if (!sheetData) throw new Error(`No se encontró <sheetData> en "${nombreHojaReal}".`);
-
-          let filaActual = obtenerUltimaFilaDom(sheetData);
-          const filaInicio = filaActual + 1;
-
-const normalizarFechaDDMMYYYY = (val) => {
-            const s = String(val || "").trim();
-            const iso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
-            if (iso) {
-              return `${iso[3].padStart(2, "0")}/${iso[2].padStart(2, "0")}/${iso[1]}`;
-            }
-            const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
-            if (m) {
-              const p1 = parseInt(m[1], 10);
-              const p2 = parseInt(m[2], 10);
-              const yyyy = m[3].length === 2 ? `20${m[3]}` : m[3];
-              if (p2 > 12 && p1 <= 12) {
-                return `${String(p2).padStart(2, "0")}/${String(p1).padStart(2, "0")}/${yyyy}`;
-              }
-              return `${String(p1).padStart(2, "0")}/${String(p2).padStart(2, "0")}/${yyyy}`;
-            }
-            return s;
-          };
-
-          listaFilas.forEach((reg) => {
-            filaActual++;
-
-            const fechaTextoDDMMYYYY = normalizarFechaDDMMYYYY(reg.col_c_fecha || fechaHoy);
-            const serialVenc = fechaASerialExcel(reg.col_k_vencimiento);
-            const vencValido = typeof serialVenc === "number" && Number.isFinite(serialVenc);
-            const nroCorrelativo = String(reg.col_q_nro_reporte || "").trim().slice(0, 4);
-            const traspasoTxt = String(reg.col_d_traspaso || "").trim();
-            const stockTxt = String(reg.col_j_stock ?? "").trim().replace(",", ".");
-            const stockEsNum = stockTxt !== "" && Number.isFinite(Number(stockTxt));
-
-            const celdasConfig = [
-              { col: "A", val: mesActual, esNumero: false },
-              { col: "B", val: fechaTextoDDMMYYYY, esNumero: false },
-              { col: "C", val: nroCorrelativo, esNumero: false },
-              { col: "D", val: reg.col_e_embarque || "", esNumero: false },
-              { col: "E", val: reg.col_g_sku || "", esNumero: false },
-              { col: "F", val: reg.col_h_descripcion || "", esNumero: false },
-              { col: "G", val: reg.col_i_um || "", esNumero: false },
-              { col: "H", val: stockEsNum ? Number(stockTxt) : (reg.col_j_stock || ""), esNumero: stockEsNum },
-              { col: "I", val: reg.col_f_lote || "-", esNumero: false },
-              { col: "J", val: vencValido ? serialVenc : (reg.col_k_vencimiento || "-"), esNumero: vencValido },
-              { col: "K", val: traspasoTxt, esNumero: /^\d+$/.test(traspasoTxt) },
-              { col: "L", val: reg.col_l_cod_discrepancia || "", esNumero: false },
-              { col: "M", val: reg.col_m_desc_problema || "", esNumero: false }
-            ];
-
-            actualizarFilaConsolidado(sheetDoc, sheetData, filaActual, celdasConfig);
-          });
-          actualizarDimensionSegura(sheetDoc, sheetData, filaActual);
-          zip.file(rutaXml, serializer.serializeToString(sheetDoc));
-          resumen.push(`• ${nombreHojaReal}: ${listaFilas.length} fila(s) (filas ${filaInicio} a ${filaActual})`);
-        }
-
-        // Obligatorio: eliminar calcChain.xml para que Excel abra limpio y recalcule N y O
-        await eliminarCalcChain(zip);
-
-        const nuevoBlob = await zip.generateAsync({
-          type: "blob",
-          mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-          compression: "DEFLATE"
-        });
-
-        const writable = await fileHandle.createWritable();
-        await writable.write(nuevoBlob);
-        await writable.close();
+        const resumen2 = await escribirGruposEnArchivoConsolidado(
+          fileHandle2,
+          gruposPorHoja,
+          mesActual,
+          fechaHoy
+        );
 
         mostrarCompletado(
-          "Consolidado Actualizado",
-          `Se agregaron los registros correctamente sin alterar fórmulas:\n${resumen.join("\n")}`
+          "Consolidado Actualizado (2 Archivos)",
+          `1) Acondicionado:\n${resumen1.join("\n")}\n\n2) Nivel 2 - Labeling (2026):\n${resumen2.join("\n")}`
         );
       } catch (err) {
+        if (err && err.name === "NotFoundError") {
+          await guardarHandleConsolidadoPorClave("archivo_consolidado_labeling", null);
+          await guardarHandleConsolidadoPorClave("archivo_consolidado_labeling_nivel2", null);
+        }
         mostrarErrorEstado("Error al consolidar datos", err.message);
       }
     });

@@ -504,7 +504,9 @@ body {
   border-radius: 16px;
   padding: 24px 28px;
   width: 100%;
-  max-width: 380px;
+  max-width: 400px;
+  max-height: 88vh;
+  overflow-y: auto;
   text-align: center;
   box-shadow: 0 20px 45px rgba(15, 23, 42, 0.28);
   border-top: 5px solid #0f4c81;
