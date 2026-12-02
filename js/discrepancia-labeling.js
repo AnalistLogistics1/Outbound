@@ -3140,98 +3140,186 @@ mostrarCompletado(
     };
   }
 
-  async function escribirGruposEnArchivoConsolidado(fileHandle, gruposPorHoja, mesActual, fechaHoy) {
-    const file = await fileHandle.getFile();
-    const arrayBuffer = await file.arrayBuffer();
-    const zip = await JSZip.loadAsync(arrayBuffer);
+  async function eliminarHandleConsolidadoPorClave(clave) {
+    try {
+      const db = await abrirDbHandleConsolidado();
+      return await new Promise((resolve) => {
+        const tx = db.transaction("handles", "readwrite");
+        tx.objectStore("handles").delete(clave);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {
+      // Ignorar error de limpieza
+    }
+  }
 
-    const parser = new DOMParser();
-    const serializer = new XMLSerializer();
-    const resumen = [];
+  function esperarMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
 
-    const normalizarFechaDDMMYYYY = (val) => {
-      const s = String(val || "").trim();
-      const iso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
-      if (iso) {
-        return `${iso[3].padStart(2, "0")}/${iso[2].padStart(2, "0")}/${iso[1]}`;
-      }
-      const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
-      if (m) {
-        const p1 = parseInt(m[1], 10);
-        const p2 = parseInt(m[2], 10);
-        const yyyy = m[3].length === 2 ? `20${m[3]}` : m[3];
-        if (p2 > 12 && p1 <= 12) {
-          return `${String(p2).padStart(2, "0")}/${String(p1).padStart(2, "0")}/${yyyy}`;
+  async function escribirGruposEnArchivoConsolidado(
+    fileHandle,
+    gruposPorHoja,
+    mesActual,
+    fechaHoy,
+    etiquetaArchivo = "Consolidado"
+  ) {
+    let etapa = "1. LECTURA (getFile / arrayBuffer)";
+    try {
+      console.info(`[Consolidar Debug][${etiquetaArchivo}] Iniciando ${etapa}`, fileHandle.name);
+      const file = await fileHandle.getFile();
+      console.info(
+        `[Consolidar Debug][${etiquetaArchivo}] Archivo leído: size=${file.size}, lastModified=${new Date(file.lastModified).toISOString()}`
+      );
+      const arrayBuffer = await file.arrayBuffer();
+
+      etapa = "2. PROCESAMIENTO XML (JSZip)";
+      const zip = await JSZip.loadAsync(arrayBuffer);
+
+      const parser = new DOMParser();
+      const serializer = new XMLSerializer();
+      const resumen = [];
+
+      const normalizarFechaDDMMYYYY = (val) => {
+        const s = String(val || "").trim();
+        const iso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+        if (iso) {
+          return `${iso[3].padStart(2, "0")}/${iso[2].padStart(2, "0")}/${iso[1]}`;
         }
-        return `${String(p1).padStart(2, "0")}/${String(p2).padStart(2, "0")}/${yyyy}`;
+        const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+        if (m) {
+          const p1 = parseInt(m[1], 10);
+          const p2 = parseInt(m[2], 10);
+          const yyyy = m[3].length === 2 ? `20${m[3]}` : m[3];
+          if (p2 > 12 && p1 <= 12) {
+            return `${String(p2).padStart(2, "0")}/${String(p1).padStart(2, "0")}/${yyyy}`;
+          }
+          return `${String(p1).padStart(2, "0")}/${String(p2).padStart(2, "0")}/${yyyy}`;
+        }
+        return s;
+      };
+
+      for (const [nombreHojaObjetivo, listaFilas] of Object.entries(gruposPorHoja)) {
+        if (listaFilas.length === 0) continue;
+
+        const { rutaXml, nombreHojaReal } = await resolverRutaXmlHoja(zip, nombreHojaObjetivo);
+        const sheetZipFile = zip.file(rutaXml);
+        if (!sheetZipFile) {
+          throw new Error(`No se pudo leer la hoja "${nombreHojaReal}" (${rutaXml}).`);
+        }
+        const sheetXmlStr = await sheetZipFile.async("string");
+        const sheetDoc = parser.parseFromString(sheetXmlStr, "application/xml");
+        const sheetData = sheetDoc.getElementsByTagNameNS(NS_EXCEL, "sheetData")[0];
+        if (!sheetData) throw new Error(`No se encontró <sheetData> en "${nombreHojaReal}".`);
+
+        let filaActual = obtenerUltimaFilaDom(sheetData);
+        const filaInicio = filaActual + 1;
+
+        listaFilas.forEach((reg) => {
+          filaActual++;
+
+          const fechaTextoDDMMYYYY = normalizarFechaDDMMYYYY(reg.col_c_fecha || fechaHoy);
+          const serialVenc = fechaASerialExcel(reg.col_k_vencimiento);
+          const vencValido = typeof serialVenc === "number" && Number.isFinite(serialVenc);
+          const nroCorrelativo = String(reg.col_q_nro_reporte || "").trim().slice(0, 4);
+          const traspasoTxt = String(reg.col_d_traspaso || "").trim();
+          const stockTxt = String(reg.col_j_stock ?? "").trim().replace(",", ".");
+          const stockEsNum = stockTxt !== "" && Number.isFinite(Number(stockTxt));
+
+          const celdasConfig = [
+            { col: "A", val: mesActual, esNumero: false },
+            { col: "B", val: fechaTextoDDMMYYYY, esNumero: false },
+            { col: "C", val: nroCorrelativo, esNumero: false },
+            { col: "D", val: reg.col_e_embarque || "", esNumero: false },
+            { col: "E", val: reg.col_g_sku || "", esNumero: false },
+            { col: "F", val: reg.col_h_descripcion || "", esNumero: false },
+            { col: "G", val: reg.col_i_um || "", esNumero: false },
+            { col: "H", val: stockEsNum ? Number(stockTxt) : (reg.col_j_stock || ""), esNumero: stockEsNum },
+            { col: "I", val: reg.col_f_lote || "-", esNumero: false },
+            { col: "J", val: vencValido ? serialVenc : (reg.col_k_vencimiento || "-"), esNumero: vencValido },
+            { col: "K", val: traspasoTxt, esNumero: /^\d+$/.test(traspasoTxt) },
+            { col: "L", val: reg.col_l_cod_discrepancia || "", esNumero: false },
+            { col: "M", val: reg.col_m_desc_problema || "", esNumero: false }
+          ];
+
+          actualizarFilaConsolidado(sheetDoc, sheetData, filaActual, celdasConfig);
+        });
+
+        actualizarDimensionSegura(sheetDoc, sheetData, filaActual);
+        zip.file(rutaXml, serializer.serializeToString(sheetDoc));
+        resumen.push(`• ${nombreHojaReal}: ${listaFilas.length} fila(s) (filas ${filaInicio} a ${filaActual})`);
       }
-      return s;
-    };
 
-    for (const [nombreHojaObjetivo, listaFilas] of Object.entries(gruposPorHoja)) {
-      if (listaFilas.length === 0) continue;
+      await eliminarCalcChain(zip);
 
-      const { rutaXml, nombreHojaReal } = await resolverRutaXmlHoja(zip, nombreHojaObjetivo);
-      const sheetZipFile = zip.file(rutaXml);
-      if (!sheetZipFile) {
-        throw new Error(`No se pudo leer la hoja "${nombreHojaReal}" (${rutaXml}).`);
-      }
-      const sheetXmlStr = await sheetZipFile.async("string");
-      const sheetDoc = parser.parseFromString(sheetXmlStr, "application/xml");
-      const sheetData = sheetDoc.getElementsByTagNameNS(NS_EXCEL, "sheetData")[0];
-      if (!sheetData) throw new Error(`No se encontró <sheetData> en "${nombreHojaReal}".`);
-
-      let filaActual = obtenerUltimaFilaDom(sheetData);
-      const filaInicio = filaActual + 1;
-
-      listaFilas.forEach((reg) => {
-        filaActual++;
-
-        const fechaTextoDDMMYYYY = normalizarFechaDDMMYYYY(reg.col_c_fecha || fechaHoy);
-        const serialVenc = fechaASerialExcel(reg.col_k_vencimiento);
-        const vencValido = typeof serialVenc === "number" && Number.isFinite(serialVenc);
-        const nroCorrelativo = String(reg.col_q_nro_reporte || "").trim().slice(0, 4);
-        const traspasoTxt = String(reg.col_d_traspaso || "").trim();
-        const stockTxt = String(reg.col_j_stock ?? "").trim().replace(",", ".");
-        const stockEsNum = stockTxt !== "" && Number.isFinite(Number(stockTxt));
-
-        const celdasConfig = [
-          { col: "A", val: mesActual, esNumero: false },
-          { col: "B", val: fechaTextoDDMMYYYY, esNumero: false },
-          { col: "C", val: nroCorrelativo, esNumero: false },
-          { col: "D", val: reg.col_e_embarque || "", esNumero: false },
-          { col: "E", val: reg.col_g_sku || "", esNumero: false },
-          { col: "F", val: reg.col_h_descripcion || "", esNumero: false },
-          { col: "G", val: reg.col_i_um || "", esNumero: false },
-          { col: "H", val: stockEsNum ? Number(stockTxt) : (reg.col_j_stock || ""), esNumero: stockEsNum },
-          { col: "I", val: reg.col_f_lote || "-", esNumero: false },
-          { col: "J", val: vencValido ? serialVenc : (reg.col_k_vencimiento || "-"), esNumero: vencValido },
-          { col: "K", val: traspasoTxt, esNumero: /^\d+$/.test(traspasoTxt) },
-          { col: "L", val: reg.col_l_cod_discrepancia || "", esNumero: false },
-          { col: "M", val: reg.col_m_desc_problema || "", esNumero: false }
-        ];
-
-        actualizarFilaConsolidado(sheetDoc, sheetData, filaActual, celdasConfig);
+      const nuevoBlob = await zip.generateAsync({
+        type: "blob",
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        compression: "DEFLATE"
       });
 
-      actualizarDimensionSegura(sheetDoc, sheetData, filaActual);
-      zip.file(rutaXml, serializer.serializeToString(sheetDoc));
-      resumen.push(`• ${nombreHojaReal}: ${listaFilas.length} fila(s) (filas ${filaInicio} a ${filaActual})`);
+      etapa = "3. APERTURA STREAM (createWritable)";
+      console.info(`[Consolidar Debug][${etiquetaArchivo}] Ejecutando ${etapa}`);
+      const writable = await fileHandle.createWritable();
+
+      etapa = "4. ESCRITURA Y CIERRE (write / close)";
+      console.info(`[Consolidar Debug][${etiquetaArchivo}] Ejecutando ${etapa}`);
+      await writable.write(nuevoBlob);
+      await writable.close();
+
+      console.info(`[Consolidar Debug][${etiquetaArchivo}] Guardado completado OK`);
+      return resumen;
+    } catch (err) {
+      err.etapaDetalle = `[${etiquetaArchivo}] Falló en ${etapa}`;
+      console.error(`[Consolidar Debug] ${err.etapaDetalle}:`, err);
+      throw err;
+    }
+  }
+
+  async function escribirConReintentoOneDrive(
+    fileHandle,
+    claveIndexedDb,
+    gruposPorHoja,
+    mesActual,
+    fechaHoy,
+    etiquetaArchivo
+  ) {
+    const maxIntentos = 3;
+    let ultimoError = null;
+
+    for (let intento = 1; intento <= maxIntentos; intento++) {
+      try {
+        if (intento > 1) {
+          console.warn(
+            `[Consolidar Debug][${etiquetaArchivo}] Reintento ${intento}/${maxIntentos} tras sincronización de OneDrive...`
+          );
+          await esperarMs(700 * (intento - 1));
+        }
+        return await escribirGruposEnArchivoConsolidado(
+          fileHandle,
+          gruposPorHoja,
+          mesActual,
+          fechaHoy,
+          etiquetaArchivo
+        );
+      } catch (err) {
+        ultimoError = err;
+        const msg = String(err && err.message ? err.message : "");
+        const esCambioEstadoOneDrive =
+          msg.includes("state cached in an interface object") ||
+          msg.includes("state had changed since it was read from disk");
+
+        if (!esCambioEstadoOneDrive || intento === maxIntentos) {
+          if (esCambioEstadoOneDrive || err.name === "NotFoundError") {
+            await eliminarHandleConsolidadoPorClave(claveIndexedDb);
+          }
+          throw err;
+        }
+      }
     }
 
-    await eliminarCalcChain(zip);
-
-    const nuevoBlob = await zip.generateAsync({
-      type: "blob",
-      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      compression: "DEFLATE"
-    });
-
-    const writable = await fileHandle.createWritable();
-    await writable.write(nuevoBlob);
-    await writable.close();
-
-    return resumen;
+    throw ultimoError;
   }
 
   if (btnConsolidarDatos) {
@@ -3278,18 +3366,22 @@ mostrarCompletado(
           )
         };
 
-        const resumen1 = await escribirGruposEnArchivoConsolidado(
+        const resumen1 = await escribirConReintentoOneDrive(
           fileHandle1,
+          "archivo_consolidado_labeling",
           gruposPorHoja,
           mesActual,
-          fechaHoy
+          fechaHoy,
+          "Archivo 1: Acondicionado"
         );
 
-        const resumen2 = await escribirGruposEnArchivoConsolidado(
+        const resumen2 = await escribirConReintentoOneDrive(
           fileHandle2,
+          "archivo_consolidado_labeling_nivel2",
           gruposPorHoja,
           mesActual,
-          fechaHoy
+          fechaHoy,
+          "Archivo 2: Nivel 2 - Labeling"
         );
 
         mostrarCompletado(
@@ -3297,14 +3389,14 @@ mostrarCompletado(
           `1) Acondicionado:\n${resumen1.join("\n")}\n\n2) Nivel 2 - Labeling (2026):\n${resumen2.join("\n")}`
         );
       } catch (err) {
-        if (err && err.name === "NotFoundError") {
-          await guardarHandleConsolidadoPorClave("archivo_consolidado_labeling", null);
-          await guardarHandleConsolidadoPorClave("archivo_consolidado_labeling_nivel2", null);
-        }
-        mostrarErrorEstado("Error al consolidar datos", err.message);
+        const detalleEtapa = err && err.etapaDetalle ? `${err.etapaDetalle}\n` : "";
+        mostrarErrorEstado(
+          "Error al consolidar datos",
+          `${detalleEtapa}${err.message}\n\n(Si el error persiste, verifique que el Excel no esté abierto y vuelva a presionar Consolidar Datos para re-vincularlo).`
+        );
       }
     });
-  }
+  } 
   // =========================================================================
   // 14. INICIALIZACIÓN AL CARGAR LA PÁGINA
   // =========================================================================
