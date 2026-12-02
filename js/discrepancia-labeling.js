@@ -1191,20 +1191,30 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       sheet.getRow(currentRow).height = 14;
       const filaInicioFotos = currentRow + 1; // Fila Excel (1-based) donde inicia la 1ra línea de fotos
 
-      // 5 columnas ancla alineadas al ancho de la tabla (B:C, D, E:G, H:J, K:L)
-      // Índices 0-based: Col B = 1, Col D = 3, Col E = 4, Col H = 7, Col K = 10
-      const columnasAncla = [1.05, 3.05, 4.05, 7.05, 10.05];
-      const colsPorFila = columnasAncla.length; // 5 fotos por línea horizontal
-      const imgW = 202; // Ancho fijo que cabe con holgura dentro de cada bloque de columnas
-      const imgH = 152; // Alto fijo uniforme
-      const filasPorBloqueFoto = 9; // 9 filas x 15pt (20px) = 180px por línea (152px foto + 28px margen vertical)
+      // 5 bloques horizontales delimitados por celdas exactas (tlCol -> brCol) con margen entre columnas:
+      // Slot 0: B..C | Slot 1: D | Slot 2: E..G | Slot 3: H..J | Slot 4: K..L
+      const slotsColumnas = [
+        { tlCol: 1.06, brCol: 2.94 },   // Col B - C
+        { tlCol: 3.04, brCol: 3.96 },   // Col D
+        { tlCol: 4.06, brCol: 6.94 },   // Col E - G
+        { tlCol: 7.05, brCol: 9.95 },   // Col H - J
+        { tlCol: 10.05, brCol: 11.95 }  // Col K - L
+      ];
+
+      const colsPorFila = slotsColumnas.length; // 5 fotos por línea horizontal
+      const filasImagen = 8; // Cada foto ocupa exactamente 8 filas de alto (18pt c/u = 144pt)
+      const filasSeparador = 1; // 1 fila completamente vacía debajo de cada línea de fotos
+      const filasPorBloqueFoto = filasImagen + filasSeparador; // 9 filas por bloque
 
       const totalLineasFotos = Math.ceil(fotosOrdenadas.length / colsPorFila);
-      const totalFilasFotos = totalLineasFotos * filasPorBloqueFoto;
 
-      // Fijar altura uniforme (15pt) en todas las filas destinadas a fotos para evitar saltos o solapes
-      for (let r = filaInicioFotos; r < filaInicioFotos + totalFilasFotos; r++) {
-        sheet.getRow(r).height = 15;
+      // Configurar alturas explícitas: 8 filas de foto (18pt) + 1 fila separadora (14pt)
+      for (let linea = 0; linea < totalLineasFotos; linea++) {
+        const inicioLinea1Based = filaInicioFotos + linea * filasPorBloqueFoto;
+        for (let offset = 0; offset < filasImagen; offset++) {
+          sheet.getRow(inicioLinea1Based + offset).height = 18;
+        }
+        sheet.getRow(inicioLinea1Based + filasImagen).height = 14;
       }
 
       for (let i = 0; i < fotosOrdenadas.length; i++) {
@@ -1212,12 +1222,15 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
         const colSlot = i % colsPorFila;
         const rowSlot = Math.floor(i / colsPorFila);
 
-        const tlCol = columnasAncla[colSlot];
+        const slotCol = slotsColumnas[colSlot];
         const filaAncla1Based = filaInicioFotos + rowSlot * filasPorBloqueFoto;
-        const tlRow = filaAncla1Based - 1; // ExcelJS usa índice 0-based para tl.row
+        const filaInicio0Based = filaAncla1Based - 1;
 
-        // Nota discreta en la celda de anclaje con el SKU completo
-        const anchorCell = sheet.getCell(filaAncla1Based, Math.floor(tlCol) + 1);
+        const tlRow = filaInicio0Based + 0.08;
+        const brRow = filaInicio0Based + filasImagen - 0.08;
+
+        // Nota discreta en la celda superior izquierda del bloque con el SKU completo
+        const anchorCell = sheet.getCell(filaAncla1Based, Math.floor(slotCol.tlCol) + 1);
         if (!anchorCell.note) {
           anchorCell.note = `ITEM #${fObj.item_nro} - SKU: ${fObj.sku}`;
         }
@@ -1225,9 +1238,11 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
         try {
           const buf = await generarImagenConBadgeItem(fObj.foto_url, fObj.item_nro);
           const imgId = workbook.addImage({ buffer: buf, extension: "jpeg" });
+          // Anclaje de dos celdas (tl -> br): impide matemáticamente cualquier superposición
           sheet.addImage(imgId, {
-            tl: { col: tlCol, row: tlRow },
-            ext: { width: imgW, height: imgH }
+            tl: { col: slotCol.tlCol, row: tlRow },
+            br: { col: slotCol.brCol, row: brRow },
+            editAs: "oneCell"
           });
         } catch (e) {
           console.warn("Error incrustando foto en Excel:", e);
@@ -1446,6 +1461,104 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
     }
   });
 
+  const RUTA_CARPETA_PDF_2026 =
+    "C:\\Users\\AH2NAZZ\\3M\\Complaint Management Andean Region - NIVEL 2 - LABELING\\2026";
+
+  async function guardarHandleCarpetaPdf(dirHandle) {
+    const db = await abrirDbHandleConsolidado();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("handles", "readwrite");
+      tx.objectStore("handles").put(dirHandle, "carpeta_pdf_labeling_anio");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function obtenerHandleCarpetaPdfGuardado() {
+    try {
+      const db = await abrirDbHandleConsolidado();
+      return await new Promise((resolve) => {
+        const tx = db.transaction("handles", "readonly");
+        const req = tx.objectStore("handles").get("carpeta_pdf_labeling_anio");
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  async function obtenerDirectorioBasePdfAnio(nombreCarpetaMes) {
+    if (!window.showDirectoryPicker) return null;
+
+    let dirHandle = await obtenerHandleCarpetaPdfGuardado();
+    if (dirHandle) {
+      try {
+        let perm = await dirHandle.queryPermission({ mode: "readwrite" });
+        if (perm !== "granted") {
+          perm = await dirHandle.requestPermission({ mode: "readwrite" });
+        }
+        if (perm === "granted") {
+          return dirHandle;
+        }
+      } catch {
+        dirHandle = null;
+      }
+    }
+
+    const anioActual = String(new Date().getFullYear());
+    const confirmarCarpeta = await mostrarConfirmacionConLogo(
+      `Vincular Carpeta PDF (${anioActual})`,
+      `Seleccione la carpeta "${anioActual}" en:\n${RUTA_CARPETA_PDF_2026}\n\nEl sistema creará automáticamente la subcarpeta:\n• ${nombreCarpetaMes}\ny guardará cada PDF individualmente dentro.`,
+      "Seleccionar Carpeta"
+    );
+
+    if (!confirmarCarpeta) return false; // Usuario canceló explícitamente
+
+    try {
+      const pickedDir = await window.showDirectoryPicker({
+        id: "m3m_reportes_pdf_labeling_dir",
+        mode: "readwrite"
+      });
+      await guardarHandleCarpetaPdf(pickedDir);
+      return pickedDir;
+    } catch {
+      return false;
+    }
+  }
+
+  function imprimirPdfUnificadoEnPredeterminada(pdfBlob) {
+    const pdfUrl = URL.createObjectURL(pdfBlob);
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "1px";
+    iframe.style.height = "1px";
+    iframe.style.opacity = "0";
+    iframe.style.pointerEvents = "none";
+    iframe.style.border = "0";
+    iframe.src = pdfUrl;
+
+    iframe.onload = () => {
+      setTimeout(() => {
+        try {
+          iframe.contentWindow.focus();
+          iframe.contentWindow.print();
+        } catch (err) {
+          console.warn("Error al invocar impresión:", err);
+        }
+        // Liberar recursos después de enviar a la cola de impresión
+        setTimeout(() => {
+          URL.revokeObjectURL(pdfUrl);
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 60000);
+      }, 450);
+    };
+
+    document.body.appendChild(iframe);
+  }
+
   btnExportarPdfHorizontal.addEventListener("click", async () => {
     const hojasGeneradas = obtenerNombresHojasGeneradas();
     if (hojasGeneradas.length === 0) {
@@ -1455,17 +1568,45 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       );
     }
 
+    const anioActual = String(new Date().getFullYear());
+    const nombreCarpetaMes = obtenerNombreCarpetaMesDinamico();
     const pestanaPrevia = pestanaActiva;
     const canvasDoc = document.getElementById("m3mDocCanvas");
     const { jsPDF } = window.jspdf;
 
     try {
+      const dirBaseSeleccionado = await obtenerDirectorioBasePdfAnio(nombreCarpetaMes);
+      if (dirBaseSeleccionado === false) return; // Cancelado por el usuario
+
       mostrarCargando(
-        "Cargando...",
-        `Generando ${hojasGeneradas.length} PDF(s) en horizontal y empaquetando carpeta ZIP...`
+        "Generando y Guardando PDFs...",
+        `Creando ${hojasGeneradas.length} PDF(s) en horizontal dentro de "${nombreCarpetaMes}"...`
       );
 
-      const zip = new JSZip();
+      let dirMes = null;
+      if (dirBaseSeleccionado) {
+        let dirAnio = dirBaseSeleccionado;
+        // Si seleccionó la carpeta padre "...NIVEL 2 - LABELING", entrar/crear "2026"
+        if (
+          dirBaseSeleccionado.name !== anioActual &&
+          dirBaseSeleccionado.name.toUpperCase().includes("LABELING")
+        ) {
+          dirAnio = await dirBaseSeleccionado.getDirectoryHandle(anioActual, { create: true });
+        }
+        // Crear o abrir dinámicamente la subcarpeta del mes (ej. "12. DICIEMBRE")
+        dirMes = await dirAnio.getDirectoryHandle(nombreCarpetaMes, { create: true });
+      }
+
+      const zipFallback = dirMes ? null : new JSZip();
+      // PDF unificado auxiliar para enviar todos los reportes juntos a la impresora si elige "Sí"
+      const pdfImpresionUnificado = new jsPDF({
+        orientation: "landscape",
+        unit: "mm",
+        format: "a4"
+      });
+      let paginaGlobalImpresion = 0;
+      const archivosGuardados = [];
+
       canvasDoc.classList.add("is-export-mode");
       const renderScale = 2;
 
@@ -1473,7 +1614,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
         await activarPestana(nombreHoja);
         await new Promise((r) => setTimeout(r, 150));
 
-        // 1. Medir posiciones verticales de bloques indivisibles (filas de tabla y filas de fotos)
+        // 1. Medir posiciones verticales de bloques indivisibles (filas de tabla y tarjetas de fotos)
         const docRect = canvasDoc.getBoundingClientRect();
         const puntosCorteSeguro = new Set([0]);
         const selectoresBloques = [
@@ -1509,7 +1650,6 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
 
         const marginX = 8;
         const marginY = 8;
-        // Ancho horizontal 100% fijo (nunca se reduce por cantidad de fotos)
         const pageW = pdf.internal.pageSize.getWidth() - marginX * 2;
         const pageH = pdf.internal.pageSize.getHeight() - marginY * 2;
         const pxPorMm = canvasShot.width / pageW;
@@ -1523,7 +1663,6 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
           let corteY = canvasShot.height;
 
           if (limiteMaxY < canvasShot.height) {
-            // Buscar el último borde limpio entre filas de tabla o filas de fotos que quepa en la hoja
             const candidatos = cortesOrdenados.filter(
               (y) => y > cursorY + 40 && y <= limiteMaxY
             );
@@ -1553,37 +1692,73 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
           if (numPagina > 0) {
             pdf.addPage();
           }
+          if (paginaGlobalImpresion > 0) {
+            pdfImpresionUnificado.addPage();
+          }
 
           const sliceHeightMm = sliceHeightPx / pxPorMm;
           const imgData = sliceCanvas.toDataURL("image/jpeg", 0.92);
+
           pdf.addImage(imgData, "JPEG", marginX, marginY, pageW, sliceHeightMm);
+          pdfImpresionUnificado.addImage(imgData, "JPEG", marginX, marginY, pageW, sliceHeightMm);
 
           cursorY = corteY;
           numPagina++;
+          paginaGlobalImpresion++;
         }
 
         const pdfArrayBuffer = pdf.output("arraybuffer");
-        zip.file(`${nombreHoja}.pdf`, pdfArrayBuffer);
+        const nombrePdf = `${nombreHoja}.pdf`;
+
+        if (dirMes) {
+          const fileHandle = await dirMes.getFileHandle(nombrePdf, { create: true });
+          const writable = await fileHandle.createWritable();
+          await writable.write(pdfArrayBuffer);
+          await writable.close();
+          archivosGuardados.push(`• ${nombreCarpetaMes}\\${nombrePdf}`);
+        } else {
+          zipFallback.file(`${nombreCarpetaMes}/${nombrePdf}`, pdfArrayBuffer);
+          archivosGuardados.push(`• ${nombreCarpetaMes}/${nombrePdf}`);
+        }
       }
 
       canvasDoc.classList.remove("is-export-mode");
       await activarPestana(pestanaPrevia);
 
-      const zipBlob = await zip.generateAsync({ type: "blob" });
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(zipBlob);
-      link.download = `Reportes_PDF_Horizontal_Labeling_${new Date()
-        .toISOString()
-        .slice(0, 10)}.zip`;
-      link.click();
+      // Si es móvil sin File System Access API, descargar el ZIP estructurado
+      if (!dirMes && zipFallback) {
+        const zipBlob = await zipFallback.generateAsync({ type: "blob" });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(zipBlob);
+        link.download = `Reportes_PDF_${nombreCarpetaMes.replace(/\s+/g, "_")}.zip`;
+        link.click();
+      }
 
-      mostrarCompletado(
-        "Carpeta PDF Descargada",
-        `Se generó el archivo ZIP con ${hojasGeneradas.length} PDF(s) horizontales por hoja.`
+      // Ocultar modal de "Cargando..." antes de abrir la pregunta de impresión
+      if (modalEstadoProceso) modalEstadoProceso.style.display = "none";
+
+      const cantidadPdfs = hojasGeneradas.length;
+      const deseaImprimir = await mostrarConfirmacionConLogo(
+        "PDFs Guardados Correctamente",
+        `Se guardaron ${cantidadPdfs} PDF(s) en:\n${archivosGuardados.join("\n")}\n\n¿DESEA IMPRIMIR LOS ${cantidadPdfs} PDFs?`,
+        "Sí"
       );
+
+      if (deseaImprimir) {
+        const blobParaImprimir = pdfImpresionUnificado.output("blob");
+        imprimirPdfUnificadoEnPredeterminada(blobParaImprimir);
+      } else {
+        mostrarCompletado(
+          "Proceso Finalizado",
+          `Se guardaron ${cantidadPdfs} PDF(s) en "${nombreCarpetaMes}" (impresión omitida).`
+        );
+      }
     } catch (err) {
       canvasDoc.classList.remove("is-export-mode");
-      mostrarErrorEstado("Error al generar carpeta PDF", err.message);
+      if (err && err.name === "NotFoundError") {
+        await guardarHandleCarpetaPdf(null);
+      }
+      mostrarErrorEstado("Error al guardar o imprimir PDFs", err.message);
     }
   });
 
