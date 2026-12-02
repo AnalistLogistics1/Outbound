@@ -1509,7 +1509,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
     const anioActual = String(new Date().getFullYear());
     const confirmarCarpeta = await mostrarConfirmacionConLogo(
       `Vincular Carpeta PDF (${anioActual})`,
-      `Seleccione la carpeta "${anioActual}" en:\n${RUTA_CARPETA_PDF_2026}\n\nEl sistema creará automáticamente la subcarpeta:\n• ${nombreCarpetaMes}\ny guardará cada PDF individualmente dentro.`,
+      `Seleccione la carpeta "${anioActual}" en:\n${RUTA_CARPETA_PDF_2026}\n\nEl sistema creará automáticamente:\n• ${nombreCarpetaMes}\n   ├── NO MEDICO\n   └── MEDICO CON RS\ny guardará cada PDF con el formato oficial dentro.`,
       "Seleccionar Carpeta"
     );
 
@@ -1580,7 +1580,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
 
       mostrarCargando(
         "Generando y Guardando PDFs...",
-        `Creando ${hojasGeneradas.length} PDF(s) en horizontal dentro de "${nombreCarpetaMes}"...`
+        `Creando ${hojasGeneradas.length} PDF(s) en "${nombreCarpetaMes}" (NO MEDICO / MEDICO CON RS)...`
       );
 
       let dirMes = null;
@@ -1597,6 +1597,8 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
         dirMes = await dirAnio.getDirectoryHandle(nombreCarpetaMes, { create: true });
       }
 
+      // Caché de subcarpetas de clasificación ("NO MEDICO" / "MEDICO CON RS")
+      const dirsClasificacionPdf = {};
       const zipFallback = dirMes ? null : new JSZip();
       // PDF unificado auxiliar para enviar todos los reportes juntos a la impresora si elige "Sí"
       const pdfImpresionUnificado = new jsPDF({
@@ -1707,21 +1709,50 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
           paginaGlobalImpresion++;
         }
 
+        // Obtener filas de la hoja para determinar subcarpeta ("NO MEDICO" o "MEDICO CON RS") y N° Reporte
+        const filasHoja = hojaRegistros.filter(
+          (r) =>
+            String(r.col_e_embarque || "")
+              .trim()
+              .replace(/\//g, "-")
+              .slice(0, 31) === nombreHoja
+        );
+
+        const tipoP = String(filasHoja[0]?.col_p_tipo_medico || "")
+          .trim()
+          .toUpperCase();
+        const carpetaTipoPdf = tipoP === "MEDICO SIN RS" ? "MEDICO CON RS" : "NO MEDICO";
+
+        // Nombre oficial: "Reporte de discrepancia Nivel 2 Andina_Acondicionado Labeling - 0489_06-11-2026 COSTO 9276 _ CCD29356.pdf"
+        const nroReporteLimpio = String(filasHoja[0]?.col_q_nro_reporte || nombreHoja)
+          .trim()
+          .replace(/\//g, "_")
+          .replace(/[\\:*?"<>|]/g, "_");
+        const nombrePdf = `Reporte de discrepancia Nivel 2 Andina_Acondicionado Labeling - ${nroReporteLimpio}.pdf`;
+
         const pdfArrayBuffer = pdf.output("arraybuffer");
-        const nombrePdf = `${nombreHoja}.pdf`;
 
         if (dirMes) {
-          const fileHandle = await dirMes.getFileHandle(nombrePdf, { create: true });
+          if (!dirsClasificacionPdf[carpetaTipoPdf]) {
+            dirsClasificacionPdf[carpetaTipoPdf] = await dirMes.getDirectoryHandle(
+              carpetaTipoPdf,
+              { create: true }
+            );
+          }
+
+          const fileHandle = await dirsClasificacionPdf[carpetaTipoPdf].getFileHandle(
+            nombrePdf,
+            { create: true }
+          );
           const writable = await fileHandle.createWritable();
           await writable.write(pdfArrayBuffer);
           await writable.close();
-          archivosGuardados.push(`• ${nombreCarpetaMes}\\${nombrePdf}`);
+          archivosGuardados.push(`• ${nombreCarpetaMes}\\${carpetaTipoPdf}\\${nombrePdf}`);
         } else {
-          zipFallback.file(`${nombreCarpetaMes}/${nombrePdf}`, pdfArrayBuffer);
-          archivosGuardados.push(`• ${nombreCarpetaMes}/${nombrePdf}`);
+          zipFallback.file(`${nombreCarpetaMes}/${carpetaTipoPdf}/${nombrePdf}`, pdfArrayBuffer);
+          archivosGuardados.push(`• ${nombreCarpetaMes}/${carpetaTipoPdf}/${nombrePdf}`);
         }
       }
-
       canvasDoc.classList.remove("is-export-mode");
       await activarPestana(pestanaPrevia);
 
