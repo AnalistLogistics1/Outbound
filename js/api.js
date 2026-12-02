@@ -1282,7 +1282,8 @@ await enviarAlertaCorreo(correos, `[EXTERNAL] Solicitud "${p.tipo_solicitud}" Re
         }
 
         case "resetProcesoYStorageLabeling": {
-          // 1. Borrar fotos editadas/manuales del bucket fotos-labeling-hojas
+          // 1. Borrar solo copias temporales editadas con flecha en fotos-labeling-hojas
+          // (no toca las fotos originales de Captura de Imágenes en fotos-labeling)
           const { data: fotosRows } = await db.from("labeling_fotos").select("foto_path");
           const pathsHojas = (fotosRows || [])
             .map((f) => f.foto_path)
@@ -1292,26 +1293,12 @@ await enviarAlertaCorreo(correos, `[EXTERNAL] Solicitud "${p.tipo_solicitud}" Re
             await db.storage.from("fotos-labeling-hojas").remove(pathsHojas);
           }
 
-          // 2. Borrar fotos originales del bucket fotos-labeling (Captura previa)
-          const { data: capRows } = await db.from("discrepancias_labeling").select("fotos");
-          const pathsCaptura = [];
-          (capRows || []).forEach((r) => {
-            if (Array.isArray(r.fotos)) {
-              r.fotos.forEach((f) => {
-                if (f && f.path) pathsCaptura.push(f.path);
-              });
-            }
-          });
-          if (pathsCaptura.length > 0) {
-            await db.storage.from("fotos-labeling").remove(pathsCaptura);
-          }
-
-// 3. Vaciar tablas operativas (no toca DB de correlativos ni Maestros)
+          // 2. Vaciar únicamente vínculos de hojas y registros importados
+          // (se omiten discrepancias_labeling y fotos-labeling, los cuales se limpian con "Borrar Todo")
           await db.from("labeling_fotos").delete().neq("id", 0);
           await db.from("labeling_registros").delete().neq("id", 0);
-          await db.from("discrepancias_labeling").delete().neq("id", 0);
 
-          return { ok: true, deletedFotos: pathsHojas.length + pathsCaptura.length };
+          return { ok: true, deletedFotos: pathsHojas.length };
         }
 
         case "consolidarDatosLabeling": {

@@ -1806,12 +1806,12 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
   });
 
   // =========================================================================
-  // 9. RESETEO Y LIMPIEZA DEL STORAGE (PLAN FREE SUPABASE)
+  // 9. RESETEO Y LIMPIEZA DE REGISTROS Y REPORTES (CONSERVANDO BD DE FOTOS)
   // =========================================================================
   btnResetearProceso.addEventListener("click", async () => {
     const ok = await mostrarConfirmacionConLogo(
-      "Resetear Proceso",
-      "¿Desea RESETEAR el proceso y ELIMINAR todas las fotos del Storage de Supabase para liberar espacio en el plan Free?",
+      "Resetear y Limpiar",
+      "¿Desea RESETEAR los registros y hojas de reporte generadas?\n\nNota: Las fotos de 'Captura de Imágenes' NO se eliminarán (para limpiarlas use el botón 'Borrar Todo' dentro de Captura de Imágenes).",
       "Resetear"
     );
     if (!ok) return;
@@ -1819,9 +1819,11 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
     try {
       mostrarCargando(
         "Cargando...",
-        "Reseteando proceso y eliminando fotos del Storage..."
+        "Reseteando registros y hojas generadas (conservando BD de fotos)..."
       );
-      const res = await window.apiPost("resetProcesoYStorageLabeling");
+      const res = await window.apiPost("resetProcesoYStorageLabeling", {
+        conservarFotosCaptura: true
+      });
       if (!res.ok) throw new Error(res.message);
 
       fotosHojaActual = [];
@@ -1829,13 +1831,12 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       await activarPestana("Registros");
       mostrarCompletado(
         "Proceso Reseteado",
-        `Se limpiaron los registros y se eliminaron ${res.deletedFotos} foto(s) del Storage.`
+        "Se limpiaron los registros y las hojas generadas correctamente. La BD de fotos se mantiene intacta."
       );
     } catch (err) {
       mostrarErrorEstado("Error al resetear", err.message);
     }
   });
-
   // =========================================================================
   // 10. RENDERIZADO DE REGISTROS, PLANTILLA (CON ITEM + SKU) Y FOTOS
   // =========================================================================
