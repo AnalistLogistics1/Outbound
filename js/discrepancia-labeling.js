@@ -3216,7 +3216,19 @@ mostrarCompletado(
         let filaActual = obtenerUltimaFilaDom(sheetData);
         const filaInicio = filaActual + 1;
 
-        listaFilas.forEach((reg) => {
+        // Ordenar ascendentemente por el correlativo de la Columna C (col_q_nro_reporte)
+        // y mantener el orden de captura entre ítems del mismo correlativo
+        const obtenerNumCorrelativo = (reg) => {
+          const m = String(reg.col_q_nro_reporte || "").trim().match(/^(\d+)/);
+          return m ? parseInt(m[1], 10) : Number.MAX_SAFE_INTEGER;
+        };
+
+        const filasOrdenadasPorCorrelativo = listaFilas
+          .map((reg, idx) => ({ reg, idx, corr: obtenerNumCorrelativo(reg) }))
+          .sort((a, b) => (a.corr !== b.corr ? a.corr - b.corr : a.idx - b.idx))
+          .map((item) => item.reg);
+
+        filasOrdenadasPorCorrelativo.forEach((reg) => {
           filaActual++;
 
           const fechaTextoDDMMYYYY = normalizarFechaDDMMYYYY(reg.col_c_fecha || fechaHoy);
