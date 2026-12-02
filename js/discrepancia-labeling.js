@@ -1133,25 +1133,102 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
     });
 
     if (fotosHoja.length > 0) {
-      const fotoRowBase = currentRow + 2;
-      const colsPorFila = 4;
+      // Estampa insignia compacta "ITEM #X" en la esquina superior izquierda sin usar texto en celdas
+      const generarImagenConBadgeItem = async (url, itemNro) => {
+        try {
+          const resp = await fetch(url);
+          const blobOrigen = await resp.blob();
+          const objUrl = URL.createObjectURL(blobOrigen);
+
+          return await new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+              URL.revokeObjectURL(objUrl);
+              const canvas = document.createElement("canvas");
+              canvas.width = img.width;
+              canvas.height = img.height;
+              const ctx = canvas.getContext("2d");
+              ctx.drawImage(img, 0, 0);
+
+              const fontSize = Math.max(18, Math.round(img.width * 0.048));
+              ctx.font = `bold ${fontSize}px Calibri, Arial, sans-serif`;
+              const texto = `ITEM #${itemNro}`;
+              const padX = Math.round(fontSize * 0.55);
+              const padY = Math.round(fontSize * 0.35);
+              const boxW = ctx.measureText(texto).width + padX * 2;
+              const boxH = fontSize + padY * 2;
+
+              ctx.fillStyle = "rgba(7, 43, 92, 0.88)";
+              ctx.fillRect(0, 0, boxW, boxH);
+              ctx.fillStyle = "#FFFFFF";
+              ctx.textBaseline = "top";
+              ctx.fillText(texto, padX, padY);
+
+              canvas.toBlob(
+                async (b) => resolve(b ? await b.arrayBuffer() : await blobOrigen.arrayBuffer()),
+                "image/jpeg",
+                0.85
+              );
+            };
+            img.onerror = async () => {
+              URL.revokeObjectURL(objUrl);
+              resolve(await blobOrigen.arrayBuffer());
+            };
+            img.src = objUrl;
+          });
+        } catch {
+          const resp = await fetch(url);
+          return await resp.arrayBuffer();
+        }
+      };
+
+      // Anchos en px de cada columna (A=col 0 ... L=col 11) para posicionamiento compacto continuo
+      const colWidthsPx = sheet.columns.map((c) => Math.round((c.width || 10) * 7));
+      const rowHeightPx = 20; // Altura estándar de fila en ExcelJS (15pt ≈ 20px)
+
+      const pxAColFraccion = (targetPx) => {
+        let acum = 0;
+        for (let c = 0; c < colWidthsPx.length; c++) {
+          const w = colWidthsPx[c];
+          if (acum + w > targetPx) {
+            return c + (targetPx - acum) / w;
+          }
+          acum += w;
+        }
+        return colWidthsPx.length - 1;
+      };
+
+      const startXPx = colWidthsPx[0]; // Borde izquierdo de Columna B (inicio de tabla)
+      const startYPx = currentRow * rowHeightPx + 12; // 12px debajo de la última fila de tabla
+      const colsPorFila = 6;
+      const imgW = 196;
+      const imgH = 145;
+      const gapX = 8; // Separación horizontal mínima entre fotos (8px)
+      const gapY = 8; // Separación vertical mínima entre fotos (8px)
 
       for (let i = 0; i < fotosHoja.length; i++) {
         const fObj = fotosHoja[i];
         const colSlot = i % colsPorFila;
-        const filaSlot = fotoRowBase + Math.floor(i / colsPorFila) * 9;
-        const colExcelZero = 1 + colSlot * 3;
+        const rowSlot = Math.floor(i / colsPorFila);
 
-        sheet.getCell(filaSlot, colExcelZero + 1).value = `ITEM #${fObj.item_nro} - SKU ${fObj.sku}`;
-        sheet.getCell(filaSlot, colExcelZero + 1).font = { bold: true, size: 9 };
+        const posXPx = startXPx + colSlot * (imgW + gapX);
+        const posYPx = startYPx + rowSlot * (imgH + gapY);
+
+        const tlCol = pxAColFraccion(posXPx);
+        const tlRow = posYPx / rowHeightPx;
+
+        // Nota discreta en la celda de anclaje con el SKU completo (sin texto visible que separe)
+        const anchorCell = sheet.getCell(Math.floor(tlRow) + 1, Math.floor(tlCol) + 1);
+        if (!anchorCell.note) {
+          anchorCell.note = `ITEM #${fObj.item_nro} - SKU: ${fObj.sku}`;
+        }
 
         try {
-          const resp = await fetch(fObj.foto_url);
-          const buf = await resp.arrayBuffer();
+          const buf = await generarImagenConBadgeItem(fObj.foto_url, fObj.item_nro);
           const imgId = workbook.addImage({ buffer: buf, extension: "jpeg" });
           sheet.addImage(imgId, {
-            tl: { col: colExcelZero, row: filaSlot },
-            ext: { width: 175, height: 130 }
+            tl: { col: tlCol, row: tlRow },
+            ext: { width: imgW, height: imgH }
           });
         } catch (e) {
           console.warn("Error incrustando foto en Excel:", e);
@@ -1236,32 +1313,101 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
 
       const zip = new JSZip();
       canvasDoc.classList.add("is-export-mode");
+      const renderScale = 2;
 
       for (const nombreHoja of hojasGeneradas) {
         await activarPestana(nombreHoja);
-        await new Promise((r) => setTimeout(r, 140));
+        await new Promise((r) => setTimeout(r, 150));
+
+        // 1. Medir posiciones verticales de bloques indivisibles (filas de tabla y filas de fotos)
+        const docRect = canvasDoc.getBoundingClientRect();
+        const puntosCorteSeguro = new Set([0]);
+        const selectoresBloques = [
+          ".m3m-template-header",
+          ".m3m-subhead-row",
+          ".m3m-template-grid thead",
+          "#tplTablaBody tr",
+          ".m3m-photos-header",
+          ".m3m-photo-card"
+        ];
+
+        canvasDoc.querySelectorAll(selectoresBloques.join(",")).forEach((el) => {
+          const r = el.getBoundingClientRect();
+          const topPx = Math.max(0, Math.floor((r.top - docRect.top) * renderScale));
+          const bottomPx = Math.ceil((r.bottom - docRect.top) * renderScale);
+          if (topPx > 0) puntosCorteSeguro.add(topPx);
+          if (bottomPx > 0) puntosCorteSeguro.add(bottomPx);
+        });
 
         const canvasShot = await html2canvas(canvasDoc, {
-          scale: 2,
+          scale: renderScale,
           useCORS: true
         });
+
+        puntosCorteSeguro.add(canvasShot.height);
+        const cortesOrdenados = Array.from(puntosCorteSeguro).sort((a, b) => a - b);
 
         const pdf = new jsPDF({
           orientation: "landscape",
           unit: "mm",
           format: "a4"
         });
-        const pageW = pdf.internal.pageSize.getWidth() - 16;
-        const pageH = pdf.internal.pageSize.getHeight() - 16;
-        const imgData = canvasShot.toDataURL("image/jpeg", 0.9);
-        const ratio = Math.min(
-          pageW / canvasShot.width,
-          pageH / canvasShot.height
-        );
-        const w = canvasShot.width * ratio;
-        const h = canvasShot.height * ratio;
 
-        pdf.addImage(imgData, "JPEG", 8, 8, w, h);
+        const marginX = 8;
+        const marginY = 8;
+        // Ancho horizontal 100% fijo (nunca se reduce por cantidad de fotos)
+        const pageW = pdf.internal.pageSize.getWidth() - marginX * 2;
+        const pageH = pdf.internal.pageSize.getHeight() - marginY * 2;
+        const pxPorMm = canvasShot.width / pageW;
+        const maxAlturaPaginaPx = Math.floor(pageH * pxPorMm);
+
+        let cursorY = 0;
+        let numPagina = 0;
+
+        while (cursorY < canvasShot.height - 2) {
+          const limiteMaxY = cursorY + maxAlturaPaginaPx;
+          let corteY = canvasShot.height;
+
+          if (limiteMaxY < canvasShot.height) {
+            // Buscar el último borde limpio entre filas de tabla o filas de fotos que quepa en la hoja
+            const candidatos = cortesOrdenados.filter(
+              (y) => y > cursorY + 40 && y <= limiteMaxY
+            );
+            corteY = candidatos.length > 0 ? candidatos[candidatos.length - 1] : limiteMaxY;
+          }
+
+          const sliceHeightPx = Math.max(1, corteY - cursorY);
+          const sliceCanvas = document.createElement("canvas");
+          sliceCanvas.width = canvasShot.width;
+          sliceCanvas.height = sliceHeightPx;
+
+          const sliceCtx = sliceCanvas.getContext("2d");
+          sliceCtx.fillStyle = "#FFFFFF";
+          sliceCtx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+          sliceCtx.drawImage(
+            canvasShot,
+            0,
+            cursorY,
+            canvasShot.width,
+            sliceHeightPx,
+            0,
+            0,
+            canvasShot.width,
+            sliceHeightPx
+          );
+
+          if (numPagina > 0) {
+            pdf.addPage();
+          }
+
+          const sliceHeightMm = sliceHeightPx / pxPorMm;
+          const imgData = sliceCanvas.toDataURL("image/jpeg", 0.92);
+          pdf.addImage(imgData, "JPEG", marginX, marginY, pageW, sliceHeightMm);
+
+          cursorY = corteY;
+          numPagina++;
+        }
+
         const pdfArrayBuffer = pdf.output("arraybuffer");
         zip.file(`${nombreHoja}.pdf`, pdfArrayBuffer);
       }
