@@ -1182,43 +1182,42 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
         }
       };
 
-      // Anchos en px de cada columna (A=col 0 ... L=col 11) para posicionamiento compacto continuo
-      const colWidthsPx = sheet.columns.map((c) => Math.round((c.width || 10) * 7));
-      const rowHeightPx = 20; // Altura estándar de fila en ExcelJS (15pt ≈ 20px)
+      // Ordenar fotos por ITEM # ascendente para tabulación secuencial limpia
+      const fotosOrdenadas = [...fotosHoja].sort(
+        (a, b) => (Number(a.item_nro) || 0) - (Number(b.item_nro) || 0)
+      );
 
-      const pxAColFraccion = (targetPx) => {
-        let acum = 0;
-        for (let c = 0; c < colWidthsPx.length; c++) {
-          const w = colWidthsPx[c];
-          if (acum + w > targetPx) {
-            return c + (targetPx - acum) / w;
-          }
-          acum += w;
-        }
-        return colWidthsPx.length - 1;
-      };
+      // Fila separadora debajo de la tabla principal
+      sheet.getRow(currentRow).height = 14;
+      const filaInicioFotos = currentRow + 1; // Fila Excel (1-based) donde inicia la 1ra línea de fotos
 
-      const startXPx = colWidthsPx[0]; // Borde izquierdo de Columna B (inicio de tabla)
-      const startYPx = currentRow * rowHeightPx + 12; // 12px debajo de la última fila de tabla
-      const colsPorFila = 6;
-      const imgW = 196;
-      const imgH = 145;
-      const gapX = 8; // Separación horizontal mínima entre fotos (8px)
-      const gapY = 8; // Separación vertical mínima entre fotos (8px)
+      // 5 columnas ancla alineadas al ancho de la tabla (B:C, D, E:G, H:J, K:L)
+      // Índices 0-based: Col B = 1, Col D = 3, Col E = 4, Col H = 7, Col K = 10
+      const columnasAncla = [1.05, 3.05, 4.05, 7.05, 10.05];
+      const colsPorFila = columnasAncla.length; // 5 fotos por línea horizontal
+      const imgW = 202; // Ancho fijo que cabe con holgura dentro de cada bloque de columnas
+      const imgH = 152; // Alto fijo uniforme
+      const filasPorBloqueFoto = 9; // 9 filas x 15pt (20px) = 180px por línea (152px foto + 28px margen vertical)
 
-      for (let i = 0; i < fotosHoja.length; i++) {
-        const fObj = fotosHoja[i];
+      const totalLineasFotos = Math.ceil(fotosOrdenadas.length / colsPorFila);
+      const totalFilasFotos = totalLineasFotos * filasPorBloqueFoto;
+
+      // Fijar altura uniforme (15pt) en todas las filas destinadas a fotos para evitar saltos o solapes
+      for (let r = filaInicioFotos; r < filaInicioFotos + totalFilasFotos; r++) {
+        sheet.getRow(r).height = 15;
+      }
+
+      for (let i = 0; i < fotosOrdenadas.length; i++) {
+        const fObj = fotosOrdenadas[i];
         const colSlot = i % colsPorFila;
         const rowSlot = Math.floor(i / colsPorFila);
 
-        const posXPx = startXPx + colSlot * (imgW + gapX);
-        const posYPx = startYPx + rowSlot * (imgH + gapY);
+        const tlCol = columnasAncla[colSlot];
+        const filaAncla1Based = filaInicioFotos + rowSlot * filasPorBloqueFoto;
+        const tlRow = filaAncla1Based - 1; // ExcelJS usa índice 0-based para tl.row
 
-        const tlCol = pxAColFraccion(posXPx);
-        const tlRow = posYPx / rowHeightPx;
-
-        // Nota discreta en la celda de anclaje con el SKU completo (sin texto visible que separe)
-        const anchorCell = sheet.getCell(Math.floor(tlRow) + 1, Math.floor(tlCol) + 1);
+        // Nota discreta en la celda de anclaje con el SKU completo
+        const anchorCell = sheet.getCell(filaAncla1Based, Math.floor(tlCol) + 1);
         if (!anchorCell.note) {
           anchorCell.note = `ITEM #${fObj.item_nro} - SKU: ${fObj.sku}`;
         }
@@ -1239,6 +1238,82 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
     return workbook.xlsx.writeBuffer();
   }
 
+  const RUTA_CARPETA_REPORTES_2026 =
+    "C:\\Users\\AH2NAZZ\\3M\\DC ANDEAN REGION - 01. ACONDICIONADO\\09. REPORTES DE DISCREPANCIA\\2026";
+
+  function obtenerNombreCarpetaMesDinamico() {
+    const meses = [
+      "ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO",
+      "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"
+    ];
+    const hoy = new Date();
+    const numMes = String(hoy.getMonth() + 1).padStart(2, "0");
+    return `${numMes}. ${meses[hoy.getMonth()]}`; // Ej: "12. DICIEMBRE"
+  }
+
+  async function guardarHandleCarpetaReportes(dirHandle) {
+    const db = await abrirDbHandleConsolidado();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("handles", "readwrite");
+      tx.objectStore("handles").put(dirHandle, "carpeta_reportes_discrepancia_anio");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function obtenerHandleCarpetaReportesGuardado() {
+    try {
+      const db = await abrirDbHandleConsolidado();
+      return await new Promise((resolve) => {
+        const tx = db.transaction("handles", "readonly");
+        const req = tx.objectStore("handles").get("carpeta_reportes_discrepancia_anio");
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  async function obtenerDirectorioBaseAnio(nombreCarpetaMes) {
+    if (!window.showDirectoryPicker) return null;
+
+    let dirHandle = await obtenerHandleCarpetaReportesGuardado();
+    if (dirHandle) {
+      try {
+        let perm = await dirHandle.queryPermission({ mode: "readwrite" });
+        if (perm !== "granted") {
+          perm = await dirHandle.requestPermission({ mode: "readwrite" });
+        }
+        if (perm === "granted") {
+          return dirHandle;
+        }
+      } catch {
+        dirHandle = null;
+      }
+    }
+
+    const anioActual = String(new Date().getFullYear());
+    const confirmarCarpeta = await mostrarConfirmacionConLogo(
+      `Vincular Carpeta Base (${anioActual})`,
+      `Seleccione la carpeta "${anioActual}" en:\n${RUTA_CARPETA_REPORTES_2026}\n\nEl sistema creará automáticamente:\n• ${nombreCarpetaMes}\n   ├── NO MEDICO\n   └── MEDICO SIN RS\ny guardará cada Excel individualmente dentro.`,
+      "Seleccionar Carpeta"
+    );
+
+    if (!confirmarCarpeta) return false; // Usuario canceló explícitamente
+
+    try {
+      const pickedDir = await window.showDirectoryPicker({
+        id: "m3m_reportes_discrepancia_dir",
+        mode: "readwrite"
+      });
+      await guardarHandleCarpetaReportes(pickedDir);
+      return pickedDir;
+    } catch {
+      return false;
+    }
+  }
+
   btnExportarExcelHoja.addEventListener("click", async () => {
     const hojasGeneradas = obtenerNombresHojasGeneradas();
     if (hojasGeneradas.length === 0) {
@@ -1248,16 +1323,89 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       );
     }
 
+    const anioActual = String(new Date().getFullYear());
+    const nombreCarpetaMes = obtenerNombreCarpetaMesDinamico();
+
     try {
+      const dirBaseSeleccionado = await obtenerDirectorioBaseAnio(nombreCarpetaMes);
+      if (dirBaseSeleccionado === false) return; // Cancelado por el usuario
+
       mostrarCargando(
-        "Cargando...",
-        `Generando ${hojasGeneradas.length} archivo(s) Excel en formato 3M y empaquetando carpeta ZIP...`
+        "Guardando Archivos Excel...",
+        `Generando ${hojasGeneradas.length} Excel(s) individual(es) en "${nombreCarpetaMes}" (NO MEDICO / MEDICO SIN RS)...`
       );
 
-      const zip = new JSZip();
       const resFotos = await window.apiPost("listLabelingFotos");
       const todasFotos = resFotos.ok ? resFotos.fotos : [];
 
+      // Si el navegador soporta File System Access API (Chrome/Edge en PC)
+      if (dirBaseSeleccionado) {
+        let dirAnio = dirBaseSeleccionado;
+        // Si el usuario seleccionó la carpeta padre "09. REPORTES DE DISCREPANCIA", entrar/crear "2026"
+        if (
+          dirBaseSeleccionado.name !== anioActual &&
+          dirBaseSeleccionado.name.toUpperCase().includes("REPORTES DE DISCREPANCIA")
+        ) {
+          dirAnio = await dirBaseSeleccionado.getDirectoryHandle(anioActual, { create: true });
+        }
+
+        // 1. Crear o abrir dinámicamente la carpeta del mes (ej. "12. DICIEMBRE")
+        const dirMes = await dirAnio.getDirectoryHandle(nombreCarpetaMes, { create: true });
+
+        // Caché de subcarpetas de clasificación ("NO MEDICO" / "MEDICO SIN RS")
+        const dirsClasificacion = {};
+        const detalleGuardados = [];
+
+        for (const nombreHoja of hojasGeneradas) {
+          const filasHoja = hojaRegistros.filter(
+            (r) =>
+              String(r.col_e_embarque || "")
+                .trim()
+                .replace(/\//g, "-")
+                .slice(0, 31) === nombreHoja
+          );
+          const fotosHoja = todasFotos.filter((f) => f.hoja_nombre === nombreHoja);
+          const bufferExcel = await construirWorkbookHoja3M(
+            nombreHoja,
+            filasHoja,
+            fotosHoja
+          );
+
+          // Determinar si corresponde a "MEDICO SIN RS" o "NO MEDICO"
+          const tipoP = String(filasHoja[0]?.col_p_tipo_medico || "")
+            .trim()
+            .toUpperCase();
+          const carpetaTipo = tipoP === "MEDICO SIN RS" ? "MEDICO SIN RS" : "NO MEDICO";
+
+          // 2. Crear o abrir dinámicamente la subcarpeta "NO MEDICO" o "MEDICO SIN RS"
+          if (!dirsClasificacion[carpetaTipo]) {
+            dirsClasificacion[carpetaTipo] = await dirMes.getDirectoryHandle(carpetaTipo, {
+              create: true
+            });
+          }
+
+          // 3. Guardar el archivo Excel individualmente
+          const nombreArchivo = `${nombreHoja}.xlsx`;
+          const fileHandle = await dirsClasificacion[carpetaTipo].getFileHandle(
+            nombreArchivo,
+            { create: true }
+          );
+          const writable = await fileHandle.createWritable();
+          await writable.write(bufferExcel);
+          await writable.close();
+
+          detalleGuardados.push(`• ${nombreCarpetaMes}\\${carpetaTipo}\\${nombreArchivo}`);
+        }
+
+        mostrarCompletado(
+          "Archivos Excel Guardados",
+          `Se guardaron ${detalleGuardados.length} archivo(s) individualmente:\n${detalleGuardados.join("\n")}`
+        );
+        return;
+      }
+
+      // Fallback para navegadores móviles sin showDirectoryPicker (mantiene la estructura de carpetas en ZIP)
+      const zip = new JSZip();
       for (const nombreHoja of hojasGeneradas) {
         const filasHoja = hojaRegistros.filter(
           (r) =>
@@ -1272,23 +1420,29 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
           filasHoja,
           fotosHoja
         );
-        zip.file(`${nombreHoja}.xlsx`, bufferExcel);
+        const tipoP = String(filasHoja[0]?.col_p_tipo_medico || "")
+          .trim()
+          .toUpperCase();
+        const carpetaTipo = tipoP === "MEDICO SIN RS" ? "MEDICO SIN RS" : "NO MEDICO";
+        zip.file(`${nombreCarpetaMes}/${carpetaTipo}/${nombreHoja}.xlsx`, bufferExcel);
       }
 
       const zipBlob = await zip.generateAsync({ type: "blob" });
       const link = document.createElement("a");
       link.href = URL.createObjectURL(zipBlob);
-      link.download = `Reportes_Excel_Labeling_${new Date()
-        .toISOString()
-        .slice(0, 10)}.zip`;
+      link.download = `Reportes_Excel_${nombreCarpetaMes.replace(/\s+/g, "_")}.zip`;
       link.click();
 
       mostrarCompletado(
         "Carpeta Excel Descargada",
-        `Se generó el archivo ZIP con ${hojasGeneradas.length} Excel(s) individual(es) por hoja.`
+        `Se generó el ZIP con la estructura ${nombreCarpetaMes}\\(NO MEDICO / MEDICO SIN RS).`
       );
     } catch (err) {
-      mostrarErrorEstado("Error al generar carpeta Excel", err.message);
+      // Si el handle guardado en IndexedDB dejó de existir, limpiarlo para volver a pedir carpeta
+      if (err && err.name === "NotFoundError") {
+        await guardarHandleCarpetaReportes(null);
+      }
+      mostrarErrorEstado("Error al guardar archivos Excel", err.message);
     }
   });
 
