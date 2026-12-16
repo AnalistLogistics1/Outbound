@@ -3195,13 +3195,105 @@ mostrarCompletado(
     }
   }
 
-  // Limpia el valor cacheado (#N/A) en N y O dejando intactas las fórmulas <f> para que Excel recalcule
-  function refrescarFormulasNO(doc, rowEl, rowNumber) {
+  // Crea un clon de estilo en xl/styles.xml conservando bordes, fuente y formato numérico, pero con fillId="0" (sin color)
+  async function crearGestorEstilosSinRelleno(zip, parser, serializer) {
+    const stylesEntry = obtenerEntradaZipSegura(zip, "xl/styles.xml");
+    if (!stylesEntry) {
+      return {
+        obtenerEstiloSinRelleno: (s) => s,
+        guardarSiModificado: () => {}
+      };
+    }
+
+    const stylesXmlStr = await stylesEntry.file.async("string");
+    const stylesDoc = parser.parseFromString(stylesXmlStr, "application/xml");
+    const cellXfsNode = stylesDoc.getElementsByTagNameNS(NS_EXCEL, "cellXfs")[0];
+    if (!cellXfsNode) {
+      return {
+        obtenerEstiloSinRelleno: (s) => s,
+        guardarSiModificado: () => {}
+      };
+    }
+
+    const xfNodes = Array.from(cellXfsNode.getElementsByTagNameNS(NS_EXCEL, "xf"));
+    const cacheSinRelleno = new Map();
+    const firmasExistentes = new Map();
+    let modificado = false;
+
+    const firmaXf = (xfEl) => {
+      const attrs = Array.from(xfEl.attributes)
+        .map((a) => `${a.name}=${a.value}`)
+        .sort()
+        .join("|");
+      return `${attrs}::${xfEl.innerHTML || ""}`;
+    };
+
+    xfNodes.forEach((xf, idx) => {
+      if ((xf.getAttribute("fillId") || "0") === "0") {
+        firmasExistentes.set(firmaXf(xf), String(idx));
+      }
+    });
+
+    const obtenerEstiloSinRelleno = (styleIdxStr) => {
+      if (styleIdxStr === null || styleIdxStr === undefined || String(styleIdxStr).trim() === "") {
+        return null;
+      }
+      const key = String(styleIdxStr).trim();
+      if (cacheSinRelleno.has(key)) return cacheSinRelleno.get(key);
+
+      const idx = parseInt(key, 10);
+      if (isNaN(idx) || idx < 0 || idx >= xfNodes.length) {
+        cacheSinRelleno.set(key, key);
+        return key;
+      }
+
+      const xfOrig = xfNodes[idx];
+      if ((xfOrig.getAttribute("fillId") || "0") === "0") {
+        cacheSinRelleno.set(key, key);
+        return key;
+      }
+
+      const nuevoXf = xfOrig.cloneNode(true);
+      nuevoXf.setAttribute("fillId", "0");
+      nuevoXf.removeAttribute("applyFill");
+
+      const firma = firmaXf(nuevoXf);
+      if (firmasExistentes.has(firma)) {
+        const idxReutilizado = firmasExistentes.get(firma);
+        cacheSinRelleno.set(key, idxReutilizado);
+        return idxReutilizado;
+      }
+
+      cellXfsNode.appendChild(nuevoXf);
+      xfNodes.push(nuevoXf);
+      const nuevoIdx = String(xfNodes.length - 1);
+      cellXfsNode.setAttribute("count", String(xfNodes.length));
+      firmasExistentes.set(firma, nuevoIdx);
+      cacheSinRelleno.set(key, nuevoIdx);
+      modificado = true;
+      return nuevoIdx;
+    };
+
+    const guardarSiModificado = () => {
+      if (modificado) {
+        zip.file(stylesEntry.rutaReal, serializer.serializeToString(stylesDoc));
+      }
+    };
+
+    return { obtenerEstiloSinRelleno, guardarSiModificado };
+  }
+
+  // Limpia el valor cacheado (#N/A) en N y O dejando intactas las fórmulas <f> y quitando relleno previo
+  function refrescarFormulasNO(doc, rowEl, rowNumber, obtenerEstiloSinRelleno) {
     const ns = doc.documentElement.namespaceURI || NS_EXCEL;
     const celdas = Array.from(rowEl.getElementsByTagNameNS(ns, "c"));
     ["N", "O"].forEach((col) => {
       const cell = celdas.find((c) => c.getAttribute("r") === `${col}${rowNumber}`);
       if (!cell) return;
+      if (obtenerEstiloSinRelleno && cell.getAttribute("s")) {
+        const sLimpio = obtenerEstiloSinRelleno(cell.getAttribute("s"));
+        if (sLimpio) cell.setAttribute("s", sLimpio);
+      }
       if (cell.getAttribute("t") === "e" || cell.getAttribute("t") === "str") {
         cell.removeAttribute("t");
       }
@@ -3210,7 +3302,7 @@ mostrarCompletado(
     });
   }
 
-  function actualizarFilaConsolidado(doc, sheetData, rowNumber, celdasConfig) {
+  function actualizarFilaConsolidado(doc, sheetData, rowNumber, celdasConfig, obtenerEstiloSinRelleno) {
     const ns = doc.documentElement.namespaceURI || NS_EXCEL;
     const rows = Array.from(sheetData.getElementsByTagNameNS(ns, "row"));
 
@@ -3220,7 +3312,10 @@ mostrarCompletado(
       Array.from(prevRow.getElementsByTagNameNS(ns, "c")).forEach((c) => {
         const m = (c.getAttribute("r") || "").match(/^([A-Z]+)/);
         if (m && c.getAttribute("s")) {
-          estilosPrevios[m[1]] = c.getAttribute("s");
+          const sOrig = c.getAttribute("s");
+          estilosPrevios[m[1]] = obtenerEstiloSinRelleno
+            ? obtenerEstiloSinRelleno(sOrig)
+            : sOrig;
         }
       });
     }
@@ -3237,7 +3332,11 @@ mostrarCompletado(
       }
     }
 
-    // Escribir únicamente columnas A..M sin tocar las celdas N..O existentes
+    // Quitar cualquier formato/relleno aplicado a nivel de fila (<row s="..." customFormat="1">)
+    targetRow.removeAttribute("s");
+    targetRow.removeAttribute("customFormat");
+
+    // Escribir únicamente columnas A..M sin relleno de color, manteniendo intactas N..O
     celdasConfig.forEach(({ col, val, esNumero }) => {
       establecerCeldaEnFila(
         doc,
@@ -3250,7 +3349,7 @@ mostrarCompletado(
       );
     });
 
-    refrescarFormulasNO(doc, targetRow, rowNumber);
+    refrescarFormulasNO(doc, targetRow, rowNumber, obtenerEstiloSinRelleno);
   }
 
   function actualizarDimensionSegura(doc, sheetData, ultimaFilaEscrita) {
@@ -3418,6 +3517,7 @@ mostrarCompletado(
 
       const parser = new DOMParser();
       const serializer = new XMLSerializer();
+      const gestorEstilos = await crearGestorEstilosSinRelleno(zip, parser, serializer);
       const resumen = [];
 
       const normalizarFechaDDMMYYYY = (val) => {
@@ -3494,7 +3594,13 @@ mostrarCompletado(
             { col: "M", val: reg.col_m_desc_problema || "", esNumero: false }
           ];
 
-          actualizarFilaConsolidado(sheetDoc, sheetData, filaActual, celdasConfig);
+          actualizarFilaConsolidado(
+            sheetDoc,
+            sheetData,
+            filaActual,
+            celdasConfig,
+            gestorEstilos.obtenerEstiloSinRelleno
+          );
         });
 
         actualizarDimensionSegura(sheetDoc, sheetData, filaActual);
@@ -3502,6 +3608,7 @@ mostrarCompletado(
         resumen.push(`• ${nombreHojaReal}: ${listaFilas.length} fila(s) (filas ${filaInicio} a ${filaActual})`);
       }
 
+      gestorEstilos.guardarSiModificado();
       await eliminarCalcChain(zip);
 
       const nuevoBlob = await zip.generateAsync({
