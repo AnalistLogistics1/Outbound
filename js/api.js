@@ -1264,13 +1264,29 @@ await enviarAlertaCorreo(correos, `[EXTERNAL] Solicitud "${p.tipo_solicitud}" Re
             throw new Error("Lista de fotos a consolidar inválida.");
           }
 
-          // 1. Limpiar consolidados previos (prefijo captura::) sin borrar ediciones manuales con flecha roja
-          await db
+          // 1. Eliminar del Storage (fotos-labeling-hojas) las copias editadas con flecha de ejecuciones previas
+          // (no afecta las fotos originales de Captura de Imágenes en el bucket fotos-labeling)
+          const { data: fotosPrevias, error: errFetchPrev } = await db
+            .from("labeling_fotos")
+            .select("foto_path");
+          if (errFetchPrev) throw new Error(errFetchPrev.message);
+
+          const pathsTemporalesHojas = (fotosPrevias || [])
+            .map((f) => f.foto_path)
+            .filter((p) => p && !String(p).startsWith("captura::"));
+
+          if (pathsTemporalesHojas.length > 0) {
+            await db.storage.from("fotos-labeling-hojas").remove(pathsTemporalesHojas);
+          }
+
+          // 2. Limpiar TODAS las fotos previas de las hojas (incluyendo las editadas con flecha)
+          const { error: errClear } = await db
             .from("labeling_fotos")
             .delete()
-            .like("foto_path", "captura::%");
+            .neq("id", 0);
+          if (errClear) throw new Error(errClear.message);
 
-          // 2. Insertar el nuevo consolidado ordenado por hoja e ITEM
+          // 3. Insertar el nuevo consolidado desde cero ordenado por hoja e ITEM
           if (registrosFotos.length > 0) {
             const { error: insErr } = await db
               .from("labeling_fotos")
