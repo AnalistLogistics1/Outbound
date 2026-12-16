@@ -1603,6 +1603,159 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
     document.body.appendChild(iframe);
   }
 
+  function extraerLineasVisualesTextoPdf(canvasDoc, docRect, renderScale) {
+    const bloques = [];
+    const walker = document.createTreeWalker(canvasDoc, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !node.nodeValue.trim()) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        const el = node.parentElement;
+        if (!el) return NodeFilter.FILTER_REJECT;
+        const tag = el.tagName;
+        if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") {
+          return NodeFilter.FILTER_REJECT;
+        }
+        const style = window.getComputedStyle(el);
+        if (
+          style.display === "none" ||
+          style.visibility === "hidden" ||
+          parseFloat(style.opacity) === 0
+        ) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+
+    const range = document.createRange();
+    let textNode;
+
+    while ((textNode = walker.nextNode())) {
+      const raw = textNode.nodeValue;
+      const el = textNode.parentElement;
+      const computed = window.getComputedStyle(el);
+      const fontSizeCssPx = parseFloat(computed.fontSize) || 11;
+      const isBold =
+        computed.fontWeight === "bold" ||
+        parseInt(computed.fontWeight, 10) >= 600;
+
+      let lineaActual = null;
+
+      for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i];
+        if (/\s/.test(ch) && !lineaActual) continue;
+
+        range.setStart(textNode, i);
+        range.setEnd(textNode, i + 1);
+        const rects = range.getClientRects();
+        if (!rects || rects.length === 0) continue;
+
+        const r = rects[0];
+        if (r.width === 0 && r.height === 0) continue;
+
+        // Agrupar caracteres que pertenecen a la misma línea visual (soporta celdas multilínea)
+        if (!lineaActual || Math.abs(r.top - lineaActual.topViewport) > 3) {
+          if (lineaActual && lineaActual.texto.trim()) {
+            bloques.push(lineaActual);
+          }
+          lineaActual = {
+            texto: ch,
+            leftCss: r.left - docRect.left,
+            rightCss: r.right - docRect.left,
+            topViewport: r.top,
+            topRelCss: r.top - docRect.top,
+            bottomRelCss: r.bottom - docRect.top,
+            fontSizeCssPx,
+            isBold
+          };
+        } else {
+          lineaActual.texto += ch;
+          if (r.left - docRect.left < lineaActual.leftCss) {
+            lineaActual.leftCss = r.left - docRect.left;
+          }
+          if (r.right - docRect.left > lineaActual.rightCss) {
+            lineaActual.rightCss = r.right - docRect.left;
+          }
+          if (r.bottom - docRect.top > lineaActual.bottomRelCss) {
+            lineaActual.bottomRelCss = r.bottom - docRect.top;
+          }
+        }
+      }
+
+      if (lineaActual && lineaActual.texto.trim()) {
+        bloques.push(lineaActual);
+      }
+    }
+
+    return bloques.map((b) => ({
+      texto: b.texto.replace(/\s+/g, " ").trim(),
+      leftShotPx: b.leftCss * renderScale,
+      widthShotPx: Math.max(1, (b.rightCss - b.leftCss) * renderScale),
+      topShotPx: b.topRelCss * renderScale,
+      bottomShotPx: b.bottomRelCss * renderScale,
+      fontSizeCssPx: b.fontSizeCssPx,
+      isBold: b.isBold
+    }));
+  }
+
+  function renderizarCapaTextoSeleccionablePdf(
+    docPdf,
+    lineasTextoVisual,
+    sliceTopShotPx,
+    sliceBottomShotPx,
+    marginX,
+    marginY,
+    pxPorMm,
+    renderScale
+  ) {
+    const visiblesEnSlice = lineasTextoVisual.filter((b) => {
+      const centroY = (b.topShotPx + b.bottomShotPx) / 2;
+      return centroY >= sliceTopShotPx && centroY <= sliceBottomShotPx;
+    });
+
+    if (visiblesEnSlice.length === 0) return;
+
+    docPdf.saveGraphicsState();
+    for (const b of visiblesEnSlice) {
+      if (!b.texto) continue;
+
+      const xMm = marginX + b.leftShotPx / pxPorMm;
+      const widthMm = b.widthShotPx / pxPorMm;
+      const topMm = marginY + (b.topShotPx - sliceTopShotPx) / pxPorMm;
+      const heightMm = (b.bottomShotPx - b.topShotPx) / pxPorMm;
+
+      const fontSizePt = Math.max(
+        5,
+        Math.min(24, ((b.fontSizeCssPx * renderScale) / pxPorMm) * 2.83465)
+      );
+
+      docPdf.setFont("helvetica", b.isBold ? "bold" : "normal");
+      docPdf.setFontSize(fontSizePt);
+
+      const anchoNativoMm = docPdf.getTextWidth(b.texto);
+      let charSpaceMm = 0;
+      if (b.texto.length > 1 && anchoNativoMm > 0) {
+        const diff = widthMm - anchoNativoMm;
+        charSpaceMm = Math.max(-0.45, Math.min(1.5, diff / (b.texto.length - 1)));
+      }
+
+      const baselineYMm =
+        topMm + Math.max(heightMm * 0.8, fontSizePt * 0.352778 * 0.82);
+
+      docPdf.text(b.texto, xMm, baselineYMm, {
+        renderingMode: "invisible",
+        charSpace: charSpaceMm
+      });
+    }
+    docPdf.setCharSpace(0);
+    docPdf.restoreGraphicsState();
+  }
+
   btnExportarPdfHorizontal.addEventListener("click", async () => {
     const hojasGeneradas = obtenerNombresHojasGeneradas();
     if (hojasGeneradas.length === 0) {
@@ -1627,7 +1780,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
 
       mostrarCargando(
         "Generando y Guardando PDFs...",
-        `Creando ${hojasGeneradas.length} PDF(s) en "${nombreCarpetaMes}" (Acceso Directo y SharePoint 0.0 Gestión)...`
+        `Creando ${hojasGeneradas.length} PDF(s) seleccionables en "${nombreCarpetaMes}" (Acceso Directo y SharePoint 0.0 Gestión)...`
       );
 
       const resolverSubcarpetaMes = async (dirBase) => {
@@ -1666,6 +1819,12 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
         await new Promise((r) => setTimeout(r, 150));
 
         const docRect = canvasDoc.getBoundingClientRect();
+        const lineasTextoVisual = extraerLineasVisualesTextoPdf(
+          canvasDoc,
+          docRect,
+          renderScale
+        );
+
         const puntosCorteSeguro = new Set([0]);
         const selectoresBloques = [
           ".m3m-template-header",
@@ -1750,7 +1909,28 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
           const imgData = sliceCanvas.toDataURL("image/jpeg", 0.95);
 
           pdf.addImage(imgData, "JPEG", marginX, marginY, pageW, sliceHeightMm);
+          renderizarCapaTextoSeleccionablePdf(
+            pdf,
+            lineasTextoVisual,
+            cursorY,
+            corteY,
+            marginX,
+            marginY,
+            pxPorMm,
+            renderScale
+          );
+
           pdfImpresionUnificado.addImage(imgData, "JPEG", marginX, marginY, pageW, sliceHeightMm);
+          renderizarCapaTextoSeleccionablePdf(
+            pdfImpresionUnificado,
+            lineasTextoVisual,
+            cursorY,
+            corteY,
+            marginX,
+            marginY,
+            pxPorMm,
+            renderScale
+          );
 
           cursorY = corteY;
           numPagina++;
@@ -1850,7 +2030,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       } else {
         mostrarCompletado(
           "Proceso Finalizado",
-          `Se guardaron ${cantidadPdfs} PDF(s) en Acceso Directo y SharePoint 0.0 Gestión ("${nombreCarpetaMes}").`
+          `Se guardaron ${cantidadPdfs} PDF(s) seleccionables en Acceso Directo y SharePoint 0.0 Gestión ("${nombreCarpetaMes}").`
         );
       }
     } catch (err) {
