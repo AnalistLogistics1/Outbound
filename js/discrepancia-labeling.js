@@ -1515,7 +1515,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
     const anioActual = String(new Date().getFullYear());
     const confirmarCarpeta = await mostrarConfirmacionConLogo(
       `Vincular Carpeta PDF 1/2 — Acceso Directo (${anioActual})`,
-      `Seleccione la carpeta "${anioActual}" en:\n${RUTA_CARPETA_PDF_2026}\n\nEl sistema creará automáticamente:\n• ${nombreCarpetaMes}\n   ├── NO MEDICO\n   └── MEDICO CON RS`,
+      `Seleccione la carpeta "${anioActual}" en:\n${RUTA_CARPETA_PDF_2026}\n\nEl sistema creará automáticamente:\n• ${nombreCarpetaMes}\n   ├── NO MEDICO\n   └── MEDICO SIN RS`,
       "Seleccionar Carpeta 1"
     );
 
@@ -1809,7 +1809,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       });
       let paginaGlobalImpresion = 0;
       let totalNoMedicoPdf = 0;
-      let totalMedicoConRsPdf = 0;
+      let totalMedicoSinRsPdf = 0;
 
       canvasDoc.classList.add("is-export-mode");
       const renderScale = 2.5;
@@ -1948,7 +1948,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
         const tipoP = String(filasHoja[0]?.col_p_tipo_medico || "")
           .trim()
           .toUpperCase();
-        const carpetaTipoPdf = tipoP === "MEDICO SIN RS" ? "MEDICO CON RS" : "NO MEDICO";
+        const carpetaTipoPdf = tipoP === "MEDICO SIN RS" ? "MEDICO SIN RS" : "NO MEDICO";
 
         const nroReporteLimpio = String(filasHoja[0]?.col_q_nro_reporte || nombreHoja)
           .trim()
@@ -1958,8 +1958,8 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
 
         const pdfArrayBuffer = pdf.output("arraybuffer");
 
-        if (carpetaTipoPdf === "MEDICO CON RS") {
-          totalMedicoConRsPdf++;
+        if (carpetaTipoPdf === "MEDICO SIN RS") {
+          totalMedicoSinRsPdf++;
         } else {
           totalNoMedicoPdf++;
         }
@@ -2016,7 +2016,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       const cantidadPdfs = hojasGeneradas.length;
       const resumenCarpetas = [];
       if (totalNoMedicoPdf > 0) resumenCarpetas.push(`• NO MEDICO: ${totalNoMedicoPdf} PDF(s)`);
-      if (totalMedicoConRsPdf > 0) resumenCarpetas.push(`• MEDICO CON RS: ${totalMedicoConRsPdf} PDF(s)`);
+      if (totalMedicoSinRsPdf > 0) resumenCarpetas.push(`• MEDICO SIN RS: ${totalMedicoSinRsPdf} PDF(s)`);
 
       const deseaImprimir = await mostrarConfirmacionConLogo(
         "PDFs Guardados en Ambos Destinos",
