@@ -611,7 +611,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
     inputGaleriaSku.click();
   });
 
-  async function comprimirImagenEnKb(fileOrBlob, maxAncho = 900, calidad = 0.72) {
+  async function comprimirImagenEnKb(fileOrBlob, maxAncho = 1100, calidad = 0.80) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(fileOrBlob);
       const img = new Image();
@@ -1191,27 +1191,28 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       sheet.getRow(currentRow).height = 14;
       const filaInicioFotos = currentRow + 1; // Fila Excel (1-based) donde inicia la 1ra línea de fotos
 
-      // Calcular posición exacta en píxeles de 5 slots idénticos a lo largo de las columnas B..L (1,301 px)
-      const anchosPxCols = sheet.columns.map((c) => Math.round((c.width || 10) * 7 + 5));
-      const offsetsDesdeColB = [4, 264, 524, 784, 1044]; // 5 bloques de 260 px c/u (240 px foto + 20 px margen)
-      const columnasAncla = offsetsDesdeColB.map((targetPx) => {
-        let acumPx = 0;
-        for (let cIdx = 1; cIdx < anchosPxCols.length; cIdx++) {
-          const wCol = anchosPxCols[cIdx];
-          if (acumPx + wCol > targetPx) {
-            return Number((cIdx + (targetPx - acumPx) / wCol).toFixed(3));
+      // Distribuir 5 slots equidistantes en unidades de ancho de columna Excel (B..L = 178 unidades)
+      // con tamaño estandarizado (206 x 142 px) para garantizar separación uniforme sin superposición
+      const anchosCharsCols = sheet.columns.map((c) => c.width || 10);
+      const offsetsCharsDesdeColB = [0.5, 36.5, 72.5, 108.5, 144.5];
+      const columnasAncla = offsetsCharsDesdeColB.map((targetChars) => {
+        let acumChars = 0;
+        for (let cIdx = 1; cIdx < anchosCharsCols.length; cIdx++) {
+          const wCol = anchosCharsCols[cIdx];
+          if (acumChars + wCol > targetChars) {
+            return Number((cIdx + (targetChars - acumChars) / wCol).toFixed(3));
           }
-          acumPx += wCol;
+          acumChars += wCol;
         }
-        return 10.04;
+        return 10.14;
       });
 
       const colsPorFila = columnasAncla.length; // 5 fotos por línea horizontal
-      const imgW = 240; // Ancho fijo estandarizado idéntico para todas las fotos
-      const imgH = 162; // Alto fijo estandarizado idéntico (121.5 pt)
-      const filasImagen = 9; // 9 filas x 18 pt = 162 pt (216 px) > 162 px de imagen
+      const imgW = 206; // Ancho fijo estandarizado con separación simétrica entre fotos
+      const imgH = 142; // Alto fijo estandarizado proporcional (106.5 pt)
+      const filasImagen = 8; // 8 filas x 18 pt = 144 pt (192 px) > 142 px de imagen
       const filasSeparador = 1; // 1 fila vacía de separación entre líneas de fotos
-      const filasPorBloqueFoto = filasImagen + filasSeparador; // 10 filas por bloque
+      const filasPorBloqueFoto = filasImagen + filasSeparador; // 9 filas por bloque
 
       const totalLineasFotos = Math.ceil(fotosOrdenadas.length / colsPorFila);
 
@@ -1466,23 +1467,25 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
 
   const RUTA_CARPETA_PDF_2026 =
     "C:\\Users\\AH2NAZZ\\3M\\Complaint Management Andean Region - NIVEL 2 - LABELING\\2026";
+  const RUTA_SHAREPOINT_PDF_2026 =
+    "C:\\Users\\AH2NAZZ\\3M\\Complaint Management Andean Region - 0.0 GESTION DE DISCREPANCIAS\\PERU\\NIVEL 2 - LABELING\\2026";
 
-  async function guardarHandleCarpetaPdf(dirHandle) {
+  async function guardarHandleCarpetaPdfPorClave(clave, dirHandle) {
     const db = await abrirDbHandleConsolidado();
     return new Promise((resolve, reject) => {
       const tx = db.transaction("handles", "readwrite");
-      tx.objectStore("handles").put(dirHandle, "carpeta_pdf_labeling_anio");
+      tx.objectStore("handles").put(dirHandle, clave);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
   }
 
-  async function obtenerHandleCarpetaPdfGuardado() {
+  async function obtenerHandleCarpetaPdfPorClave(clave) {
     try {
       const db = await abrirDbHandleConsolidado();
       return await new Promise((resolve) => {
         const tx = db.transaction("handles", "readonly");
-        const req = tx.objectStore("handles").get("carpeta_pdf_labeling_anio");
+        const req = tx.objectStore("handles").get(clave);
         req.onsuccess = () => resolve(req.result || null);
         req.onerror = () => resolve(null);
       });
@@ -1494,7 +1497,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
   async function obtenerDirectorioBasePdfAnio(nombreCarpetaMes) {
     if (!window.showDirectoryPicker) return null;
 
-    let dirHandle = await obtenerHandleCarpetaPdfGuardado();
+    let dirHandle = await obtenerHandleCarpetaPdfPorClave("carpeta_pdf_labeling_anio");
     if (dirHandle) {
       try {
         let perm = await dirHandle.queryPermission({ mode: "readwrite" });
@@ -1511,19 +1514,58 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
 
     const anioActual = String(new Date().getFullYear());
     const confirmarCarpeta = await mostrarConfirmacionConLogo(
-      `Vincular Carpeta PDF (${anioActual})`,
-      `Seleccione la carpeta "${anioActual}" en:\n${RUTA_CARPETA_PDF_2026}\n\nEl sistema creará automáticamente:\n• ${nombreCarpetaMes}\n   ├── NO MEDICO\n   └── MEDICO CON RS\ny guardará cada PDF con el formato oficial dentro.`,
-      "Seleccionar Carpeta"
+      `Vincular Carpeta PDF 1/2 — Acceso Directo (${anioActual})`,
+      `Seleccione la carpeta "${anioActual}" en:\n${RUTA_CARPETA_PDF_2026}\n\nEl sistema creará automáticamente:\n• ${nombreCarpetaMes}\n   ├── NO MEDICO\n   └── MEDICO CON RS`,
+      "Seleccionar Carpeta 1"
     );
 
-    if (!confirmarCarpeta) return false; // Usuario canceló explícitamente
+    if (!confirmarCarpeta) return false;
 
     try {
       const pickedDir = await window.showDirectoryPicker({
         id: "m3m_reportes_pdf_labeling_dir",
         mode: "readwrite"
       });
-      await guardarHandleCarpetaPdf(pickedDir);
+      await guardarHandleCarpetaPdfPorClave("carpeta_pdf_labeling_anio", pickedDir);
+      return pickedDir;
+    } catch {
+      return false;
+    }
+  }
+
+  async function obtenerDirectorioBasePdfSharepointAnio(nombreCarpetaMes) {
+    if (!window.showDirectoryPicker) return null;
+
+    let dirHandle = await obtenerHandleCarpetaPdfPorClave("carpeta_pdf_sharepoint_gestion_anio");
+    if (dirHandle) {
+      try {
+        let perm = await dirHandle.queryPermission({ mode: "readwrite" });
+        if (perm !== "granted") {
+          perm = await dirHandle.requestPermission({ mode: "readwrite" });
+        }
+        if (perm === "granted") {
+          return dirHandle;
+        }
+      } catch {
+        dirHandle = null;
+      }
+    }
+
+    const anioActual = String(new Date().getFullYear());
+    const confirmarCarpeta = await mostrarConfirmacionConLogo(
+      `Vincular Carpeta PDF 2/2 — SharePoint (${anioActual})`,
+      `Seleccione la carpeta "${anioActual}" de SharePoint (0.0 GESTION DE DISCREPANCIAS > PERU > NIVEL 2 - LABELING > ${anioActual}):\n${RUTA_SHAREPOINT_PDF_2026}\n\n(Si aún no la ve en su PC, pulse "Add shortcut to OneDrive" en esa carpeta de SharePoint).\nSe guardarán allí también dentro de "${nombreCarpetaMes}".`,
+      "Seleccionar Carpeta 2"
+    );
+
+    if (!confirmarCarpeta) return false;
+
+    try {
+      const pickedDir = await window.showDirectoryPicker({
+        id: "m3m_reportes_pdf_sp_gestion_dir",
+        mode: "readwrite"
+      });
+      await guardarHandleCarpetaPdfPorClave("carpeta_pdf_sharepoint_gestion_anio", pickedDir);
       return pickedDir;
     } catch {
       return false;
@@ -1551,7 +1593,6 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
         } catch (err) {
           console.warn("Error al invocar impresión:", err);
         }
-        // Liberar recursos después de enviar a la cola de impresión
         setTimeout(() => {
           URL.revokeObjectURL(pdfUrl);
           if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
@@ -1579,31 +1620,35 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
 
     try {
       const dirBaseSeleccionado = await obtenerDirectorioBasePdfAnio(nombreCarpetaMes);
-      if (dirBaseSeleccionado === false) return; // Cancelado por el usuario
+      if (dirBaseSeleccionado === false) return;
+
+      const dirBaseSharepoint = await obtenerDirectorioBasePdfSharepointAnio(nombreCarpetaMes);
+      if (dirBaseSharepoint === false) return;
 
       mostrarCargando(
         "Generando y Guardando PDFs...",
-        `Creando ${hojasGeneradas.length} PDF(s) en "${nombreCarpetaMes}" (NO MEDICO / MEDICO CON RS)...`
+        `Creando ${hojasGeneradas.length} PDF(s) en "${nombreCarpetaMes}" (Acceso Directo y SharePoint 0.0 Gestión)...`
       );
 
-      let dirMes = null;
-      if (dirBaseSeleccionado) {
-        let dirAnio = dirBaseSeleccionado;
-        // Si seleccionó la carpeta padre "...NIVEL 2 - LABELING", entrar/crear "2026"
+      const resolverSubcarpetaMes = async (dirBase) => {
+        if (!dirBase) return null;
+        let dirAnio = dirBase;
         if (
-          dirBaseSeleccionado.name !== anioActual &&
-          dirBaseSeleccionado.name.toUpperCase().includes("LABELING")
+          dirBase.name !== anioActual &&
+          dirBase.name.toUpperCase().includes("LABELING")
         ) {
-          dirAnio = await dirBaseSeleccionado.getDirectoryHandle(anioActual, { create: true });
+          dirAnio = await dirBase.getDirectoryHandle(anioActual, { create: true });
         }
-        // Crear o abrir dinámicamente la subcarpeta del mes (ej. "12. DICIEMBRE")
-        dirMes = await dirAnio.getDirectoryHandle(nombreCarpetaMes, { create: true });
-      }
+        return await dirAnio.getDirectoryHandle(nombreCarpetaMes, { create: true });
+      };
 
-      // Caché de subcarpetas de clasificación ("NO MEDICO" / "MEDICO CON RS")
+      const dirMes = await resolverSubcarpetaMes(dirBaseSeleccionado);
+      const dirMesSharepoint = await resolverSubcarpetaMes(dirBaseSharepoint);
+
       const dirsClasificacionPdf = {};
+      const dirsClasificacionPdfSp = {};
       const zipFallback = dirMes ? null : new JSZip();
-      // PDF unificado auxiliar para enviar todos los reportes juntos a la impresora si elige "Sí"
+
       const pdfImpresionUnificado = new jsPDF({
         orientation: "landscape",
         unit: "mm",
@@ -1614,13 +1659,12 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       let totalMedicoConRsPdf = 0;
 
       canvasDoc.classList.add("is-export-mode");
-      const renderScale = 2;
+      const renderScale = 2.5;
 
       for (const nombreHoja of hojasGeneradas) {
         await activarPestana(nombreHoja);
         await new Promise((r) => setTimeout(r, 150));
 
-        // 1. Medir posiciones verticales de bloques indivisibles (filas de tabla y tarjetas de fotos)
         const docRect = canvasDoc.getBoundingClientRect();
         const puntosCorteSeguro = new Set([0]);
         const selectoresBloques = [
@@ -1703,7 +1747,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
           }
 
           const sliceHeightMm = sliceHeightPx / pxPorMm;
-          const imgData = sliceCanvas.toDataURL("image/jpeg", 0.92);
+          const imgData = sliceCanvas.toDataURL("image/jpeg", 0.95);
 
           pdf.addImage(imgData, "JPEG", marginX, marginY, pageW, sliceHeightMm);
           pdfImpresionUnificado.addImage(imgData, "JPEG", marginX, marginY, pageW, sliceHeightMm);
@@ -1713,7 +1757,6 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
           paginaGlobalImpresion++;
         }
 
-        // Obtener filas de la hoja para determinar subcarpeta ("NO MEDICO" o "MEDICO CON RS") y N° Reporte
         const filasHoja = hojaRegistros.filter(
           (r) =>
             String(r.col_e_embarque || "")
@@ -1727,7 +1770,6 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
           .toUpperCase();
         const carpetaTipoPdf = tipoP === "MEDICO SIN RS" ? "MEDICO CON RS" : "NO MEDICO";
 
-        // Nombre oficial: "Reporte de discrepancia Nivel 2 Andina_Acondicionado Labeling - 0489_06-11-2026 COSTO 9276 _ CCD29356.pdf"
         const nroReporteLimpio = String(filasHoja[0]?.col_q_nro_reporte || nombreHoja)
           .trim()
           .replace(/\//g, "_")
@@ -1750,21 +1792,37 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
             );
           }
 
-          const fileHandle = await dirsClasificacionPdf[carpetaTipoPdf].getFileHandle(
+          const fileHandle1 = await dirsClasificacionPdf[carpetaTipoPdf].getFileHandle(
             nombrePdf,
             { create: true }
           );
-          const writable = await fileHandle.createWritable();
-          await writable.write(pdfArrayBuffer);
-          await writable.close();
+          const writable1 = await fileHandle1.createWritable();
+          await writable1.write(pdfArrayBuffer);
+          await writable1.close();
         } else {
           zipFallback.file(`${nombreCarpetaMes}/${carpetaTipoPdf}/${nombrePdf}`, pdfArrayBuffer);
+        }
+
+        if (dirMesSharepoint) {
+          if (!dirsClasificacionPdfSp[carpetaTipoPdf]) {
+            dirsClasificacionPdfSp[carpetaTipoPdf] = await dirMesSharepoint.getDirectoryHandle(
+              carpetaTipoPdf,
+              { create: true }
+            );
+          }
+
+          const fileHandle2 = await dirsClasificacionPdfSp[carpetaTipoPdf].getFileHandle(
+            nombrePdf,
+            { create: true }
+          );
+          const writable2 = await fileHandle2.createWritable();
+          await writable2.write(pdfArrayBuffer);
+          await writable2.close();
         }
       }
       canvasDoc.classList.remove("is-export-mode");
       await activarPestana(pestanaPrevia);
 
-      // Si es móvil sin File System Access API, descargar el ZIP estructurado
       if (!dirMes && zipFallback) {
         const zipBlob = await zipFallback.generateAsync({ type: "blob" });
         const link = document.createElement("a");
@@ -1773,7 +1831,6 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
         link.click();
       }
 
-      // Ocultar modal de "Cargando..." antes de abrir la pregunta de impresión
       if (modalEstadoProceso) modalEstadoProceso.style.display = "none";
 
       const cantidadPdfs = hojasGeneradas.length;
@@ -1782,8 +1839,8 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       if (totalMedicoConRsPdf > 0) resumenCarpetas.push(`• MEDICO CON RS: ${totalMedicoConRsPdf} PDF(s)`);
 
       const deseaImprimir = await mostrarConfirmacionConLogo(
-        "PDFs Guardados Correctamente",
-        `Carpeta: ${nombreCarpetaMes}\nTotal generados: ${cantidadPdfs} PDF(s)\n${resumenCarpetas.join("\n")}\n\n¿DESEA IMPRIMIR LOS ${cantidadPdfs} PDFs?`,
+        "PDFs Guardados en Ambos Destinos",
+        `Carpeta: ${nombreCarpetaMes} (Acceso Directo + SharePoint 0.0 Gestión)\nTotal generados: ${cantidadPdfs} PDF(s)\n${resumenCarpetas.join("\n")}\n\n¿DESEA IMPRIMIR LOS ${cantidadPdfs} PDFs?`,
         "Sí"
       );
 
@@ -1793,13 +1850,14 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       } else {
         mostrarCompletado(
           "Proceso Finalizado",
-          `Se guardaron ${cantidadPdfs} PDF(s) en "${nombreCarpetaMes}" (impresión omitida).`
+          `Se guardaron ${cantidadPdfs} PDF(s) en Acceso Directo y SharePoint 0.0 Gestión ("${nombreCarpetaMes}").`
         );
       }
     } catch (err) {
       canvasDoc.classList.remove("is-export-mode");
       if (err && err.name === "NotFoundError") {
-        await guardarHandleCarpetaPdf(null);
+        await guardarHandleCarpetaPdfPorClave("carpeta_pdf_labeling_anio", null);
+        await guardarHandleCarpetaPdfPorClave("carpeta_pdf_sharepoint_gestion_anio", null);
       }
       mostrarErrorEstado("Error al guardar o imprimir PDFs", err.message);
     }

@@ -427,7 +427,7 @@ body {
 
 .m3m-photo-img-wrap {
   width: 100%;
-  height: 175px;
+  height: 185px;
   background: #0f172a;
   display: flex;
   align-items: center;
@@ -626,6 +626,15 @@ body {
 .m3m-doc-canvas.is-export-mode .m3m-sku-btn.m3m-sku-prio {
   background-color: var(--m3m-prio-yellow) !important;
   font-weight: 700 !important;
+}
+
+.m3m-doc-canvas.is-export-mode .m3m-photos-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 14px !important;
+}
+
+.m3m-doc-canvas.is-export-mode .m3m-photo-img-wrap {
+  height: 195px !important;
 }
 
 .m3m-doc-canvas.is-export-mode .m3m-photo-card {
