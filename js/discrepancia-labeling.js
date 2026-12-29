@@ -1487,11 +1487,11 @@ await guardarHandleCarpetaReportes(pickedDir);
     }
   });
 
-  const RUTA_CARPETA_PDF_2026 =
-    "C:\\Users\\AH2NAZZ\\3M\\Complaint Management Andean Region - NIVEL 2 - LABELING\\2026";
+  const ANIO_DESTINO_PDF_LABELING = "2027";
+  const RUTA_CARPETA_PDF_2027 =
+    `C:\\Users\\AH2NAZZ\\OneDrive - 3M\\Complaint Management Andean Region - 2026\\${ANIO_DESTINO_PDF_LABELING}`;
   const RUTA_SHAREPOINT_PDF_2026 =
     "C:\\Users\\AH2NAZZ\\3M\\Complaint Management Andean Region - 0.0 GESTION DE DISCREPANCIAS\\PERU\\NIVEL 2 - LABELING\\2026";
-
   async function guardarHandleCarpetaPdfPorClave(clave, dirHandle) {
     const db = await abrirDbHandleConsolidado();
     return new Promise((resolve, reject) => {
@@ -1519,7 +1519,7 @@ await guardarHandleCarpetaReportes(pickedDir);
   async function obtenerDirectorioBasePdfAnio(nombreCarpetaMes) {
     if (!window.showDirectoryPicker) return null;
 
-    let dirHandle = await obtenerHandleCarpetaPdfPorClave("carpeta_pdf_labeling_anio");
+    let dirHandle = await obtenerHandleCarpetaPdfPorClave("carpeta_pdf_labeling_2027");
     if (dirHandle) {
       try {
         let perm = await dirHandle.queryPermission({ mode: "readwrite" });
@@ -1534,10 +1534,10 @@ await guardarHandleCarpetaReportes(pickedDir);
       }
     }
 
-    const anioActual = String(new Date().getFullYear());
+    const anioDestino = ANIO_DESTINO_PDF_LABELING;
     const confirmarCarpeta = await mostrarConfirmacionConLogo(
-      `Vincular Carpeta PDF 1/2 — Acceso Directo (${anioActual})`,
-      `Seleccione la carpeta "${anioActual}" en:\n${RUTA_CARPETA_PDF_2026}\n\nEl sistema creará automáticamente:\n• ${nombreCarpetaMes}\n   ├── NO MEDICO\n   └── MEDICO SIN RS`,
+      `Vincular Carpeta PDF 1/2 — Acceso Directo (${anioDestino})`,
+      `Seleccione la carpeta "${anioDestino}" en:\n${RUTA_CARPETA_PDF_2027}\n\n(O la carpeta padre "Complaint Management Andean Region - 2026").\nEl sistema creará automáticamente:\n• ${anioDestino}\\${nombreCarpetaMes}\n   ├── NO MEDICO\n   └── MEDICO SIN RS`,
       "Seleccionar Carpeta 1"
     );
 
@@ -1545,12 +1545,34 @@ await guardarHandleCarpetaReportes(pickedDir);
 
     try {
       const pickedDir = await window.showDirectoryPicker({
-        id: "m3m_reportes_pdf_labeling_dir",
+        id: "m3m_pdf_labeling_dir_2027",
         mode: "readwrite"
       });
-      await guardarHandleCarpetaPdfPorClave("carpeta_pdf_labeling_anio", pickedDir);
+
+      const nombreSeleccionado = String(pickedDir.name || "").trim();
+      const upperNombre = nombreSeleccionado.toUpperCase();
+      const esCarpetaPadre =
+        upperNombre.includes("COMPLAINT MANAGEMENT") ||
+        upperNombre.includes("LABELING");
+      if (nombreSeleccionado !== anioDestino && !esCarpetaPadre) {
+        mostrarErrorEstado(
+          "Carpeta incorrecta",
+          `Seleccionó "${nombreSeleccionado}". Por favor seleccione la carpeta "${anioDestino}" (o la carpeta padre "Complaint Management Andean Region - 2026").`
+        );
+        return false;
+      }
+
+      await guardarHandleCarpetaPdfPorClave("carpeta_pdf_labeling_2027", pickedDir);
       return pickedDir;
-    } catch {
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        return false;
+      }
+      console.error("[PDF 2027] Error en showDirectoryPicker:", err);
+      mostrarErrorEstado(
+        "No se pudo abrir el explorador",
+        `No se pudo seleccionar la carpeta (${err?.name || "Error"}): ${err?.message || err}`
+      );
       return false;
     }
   }
@@ -1802,23 +1824,31 @@ await guardarHandleCarpetaReportes(pickedDir);
 
       mostrarCargando(
         "Generando y Guardando PDFs...",
-        `Creando ${hojasGeneradas.length} PDF(s) seleccionables en "${nombreCarpetaMes}" (Acceso Directo y SharePoint 0.0 Gestión)...`
+        `Creando ${hojasGeneradas.length} PDF(s) seleccionables en "${ANIO_DESTINO_PDF_LABELING}\\${nombreCarpetaMes}" (Acceso Directo) y "${nombreCarpetaMes}" (SharePoint 0.0 Gestión)...`
       );
 
-      const resolverSubcarpetaMes = async (dirBase) => {
+      const resolverSubcarpetaMes = async (dirBase, anioObjetivo, forzarSubcarpetaAnio = false) => {
         if (!dirBase) return null;
         let dirAnio = dirBase;
         if (
-          dirBase.name !== anioActual &&
-          dirBase.name.toUpperCase().includes("LABELING")
+          dirBase.name !== anioObjetivo &&
+          (forzarSubcarpetaAnio || dirBase.name.toUpperCase().includes("LABELING"))
         ) {
-          dirAnio = await dirBase.getDirectoryHandle(anioActual, { create: true });
+          dirAnio = await dirBase.getDirectoryHandle(anioObjetivo, { create: true });
         }
         return await dirAnio.getDirectoryHandle(nombreCarpetaMes, { create: true });
       };
 
-      const dirMes = await resolverSubcarpetaMes(dirBaseSeleccionado);
-      const dirMesSharepoint = await resolverSubcarpetaMes(dirBaseSharepoint);
+      const dirMes = await resolverSubcarpetaMes(
+        dirBaseSeleccionado,
+        ANIO_DESTINO_PDF_LABELING,
+        true
+      );
+      const dirMesSharepoint = await resolverSubcarpetaMes(
+        dirBaseSharepoint,
+        anioActual,
+        false
+      );
 
       const dirsClasificacionPdf = {};
       const dirsClasificacionPdfSp = {};
@@ -2002,7 +2032,10 @@ await guardarHandleCarpetaReportes(pickedDir);
           await writable1.write(pdfArrayBuffer);
           await writable1.close();
         } else {
-          zipFallback.file(`${nombreCarpetaMes}/${carpetaTipoPdf}/${nombrePdf}`, pdfArrayBuffer);
+          zipFallback.file(
+            `${ANIO_DESTINO_PDF_LABELING}/${nombreCarpetaMes}/${carpetaTipoPdf}/${nombrePdf}`,
+            pdfArrayBuffer
+          );
         }
 
         if (dirMesSharepoint) {
@@ -2025,11 +2058,11 @@ await guardarHandleCarpetaReportes(pickedDir);
       canvasDoc.classList.remove("is-export-mode");
       await activarPestana(pestanaPrevia);
 
-      if (!dirMes && zipFallback) {
+if (!dirMes && zipFallback) {
         const zipBlob = await zipFallback.generateAsync({ type: "blob" });
         const link = document.createElement("a");
         link.href = URL.createObjectURL(zipBlob);
-        link.download = `Reportes_PDF_${nombreCarpetaMes.replace(/\s+/g, "_")}.zip`;
+        link.download = `Reportes_PDF_${ANIO_DESTINO_PDF_LABELING}_${nombreCarpetaMes.replace(/\s+/g, "_")}.zip`;
         link.click();
       }
 
@@ -2042,7 +2075,7 @@ await guardarHandleCarpetaReportes(pickedDir);
 
       const deseaImprimir = await mostrarConfirmacionConLogo(
         "PDFs Guardados en Ambos Destinos",
-        `Carpeta: ${nombreCarpetaMes} (Acceso Directo + SharePoint 0.0 Gestión)\nTotal generados: ${cantidadPdfs} PDF(s)\n${resumenCarpetas.join("\n")}\n\n¿DESEA IMPRIMIR LOS ${cantidadPdfs} PDFs?`,
+        `Carpeta Acceso Directo: ${ANIO_DESTINO_PDF_LABELING}\\${nombreCarpetaMes}\nCarpeta SharePoint 0.0 Gestión: ${nombreCarpetaMes}\nTotal generados: ${cantidadPdfs} PDF(s)\n${resumenCarpetas.join("\n")}\n\n¿DESEA IMPRIMIR LOS ${cantidadPdfs} PDFs?`,
         "Sí"
       );
 
@@ -2052,13 +2085,13 @@ await guardarHandleCarpetaReportes(pickedDir);
       } else {
         mostrarCompletado(
           "Proceso Finalizado",
-          `Se guardaron ${cantidadPdfs} PDF(s) seleccionables en Acceso Directo y SharePoint 0.0 Gestión ("${nombreCarpetaMes}").`
+          `Se guardaron ${cantidadPdfs} PDF(s) seleccionables en Acceso Directo ("${ANIO_DESTINO_PDF_LABELING}\\${nombreCarpetaMes}") y SharePoint 0.0 Gestión ("${nombreCarpetaMes}").`
         );
       }
     } catch (err) {
       canvasDoc.classList.remove("is-export-mode");
       if (err && err.name === "NotFoundError") {
-        await guardarHandleCarpetaPdfPorClave("carpeta_pdf_labeling_anio", null);
+        await guardarHandleCarpetaPdfPorClave("carpeta_pdf_labeling_2027", null);
         await guardarHandleCarpetaPdfPorClave("carpeta_pdf_sharepoint_gestion_anio", null);
       }
       mostrarErrorEstado("Error al guardar o imprimir PDFs", err.message);
