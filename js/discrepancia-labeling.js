@@ -1257,8 +1257,9 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
     return workbook.xlsx.writeBuffer();
   }
 
-  const RUTA_CARPETA_REPORTES_2026 =
-    "C:\\Users\\AH2NAZZ\\3M\\DC ANDEAN REGION - 01. ACONDICIONADO\\09. REPORTES DE DISCREPANCIA\\2026";
+  const ANIO_DESTINO_REPORTES_EXCEL = "2027";
+  const RUTA_CARPETA_REPORTES_2027 =
+    `C:\\Users\\AH2NAZZ\\3M\\DC ANDEAN REGION - 01. ACONDICIONADO\\09. REPORTES DE DISCREPANCIA\\${ANIO_DESTINO_REPORTES_EXCEL}`;
 
   function obtenerNombreCarpetaMesDinamico() {
     const meses = [
@@ -1274,7 +1275,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
     const db = await abrirDbHandleConsolidado();
     return new Promise((resolve, reject) => {
       const tx = db.transaction("handles", "readwrite");
-      tx.objectStore("handles").put(dirHandle, "carpeta_reportes_discrepancia_anio");
+      tx.objectStore("handles").put(dirHandle, "carpeta_reportes_discrepancia_2027");
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -1285,7 +1286,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       const db = await abrirDbHandleConsolidado();
       return await new Promise((resolve) => {
         const tx = db.transaction("handles", "readonly");
-        const req = tx.objectStore("handles").get("carpeta_reportes_discrepancia_anio");
+        const req = tx.objectStore("handles").get("carpeta_reportes_discrepancia_2027");
         req.onsuccess = () => resolve(req.result || null);
         req.onerror = () => resolve(null);
       });
@@ -1312,10 +1313,10 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       }
     }
 
-    const anioActual = String(new Date().getFullYear());
+    const anioDestino = ANIO_DESTINO_REPORTES_EXCEL;
     const confirmarCarpeta = await mostrarConfirmacionConLogo(
-      `Vincular Carpeta Base (${anioActual})`,
-      `Seleccione la carpeta "${anioActual}" en:\n${RUTA_CARPETA_REPORTES_2026}\n\nEl sistema creará automáticamente:\n• ${nombreCarpetaMes}\n   ├── NO MEDICO\n   └── MEDICO SIN RS\ny guardará cada Excel individualmente dentro.`,
+      `Vincular Carpeta Base (${anioDestino})`,
+      `Seleccione la carpeta "${anioDestino}" en:\n${RUTA_CARPETA_REPORTES_2027}\n\nEl sistema creará automáticamente:\n• ${nombreCarpetaMes}\n   ├── NO MEDICO\n   └── MEDICO SIN RS\ny guardará cada Excel individualmente dentro.`,
       "Seleccionar Carpeta"
     );
 
@@ -1323,16 +1324,28 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
 
     try {
       const pickedDir = await window.showDirectoryPicker({
-        id: "m3m_reportes_discrepancia_dir",
+        id: "m3m_reportes_discrepancia_dir_2027",
         mode: "readwrite"
       });
+
+      const nombreSeleccionado = String(pickedDir.name || "").trim();
+      const esCarpetaPadre = nombreSeleccionado
+        .toUpperCase()
+        .includes("REPORTES DE DISCREPANCIA");
+      if (nombreSeleccionado !== anioDestino && !esCarpetaPadre) {
+        mostrarErrorEstado(
+          "Carpeta incorrecta",
+          `Seleccionó "${nombreSeleccionado}". Por favor seleccione la carpeta "${anioDestino}" (o la carpeta padre "09. REPORTES DE DISCREPANCIA").`
+        );
+        return false;
+      }
+
       await guardarHandleCarpetaReportes(pickedDir);
       return pickedDir;
     } catch {
       return false;
     }
   }
-
   btnExportarExcelHoja.addEventListener("click", async () => {
     const hojasGeneradas = obtenerNombresHojasGeneradas();
     if (hojasGeneradas.length === 0) {
@@ -1342,7 +1355,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       );
     }
 
-    const anioActual = String(new Date().getFullYear());
+    const anioDestino = ANIO_DESTINO_REPORTES_EXCEL;
     const nombreCarpetaMes = obtenerNombreCarpetaMesDinamico();
 
     try {
@@ -1351,7 +1364,7 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
 
       mostrarCargando(
         "Guardando Archivos Excel...",
-        `Generando ${hojasGeneradas.length} Excel(s) individual(es) en "${nombreCarpetaMes}" (NO MEDICO / MEDICO SIN RS)...`
+        `Generando ${hojasGeneradas.length} Excel(s) individual(es) en "${anioDestino}\\${nombreCarpetaMes}" (NO MEDICO / MEDICO SIN RS)...`
       );
 
       const resFotos = await window.apiPost("listLabelingFotos");
@@ -1360,15 +1373,15 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       // Si el navegador soporta File System Access API (Chrome/Edge en PC)
       if (dirBaseSeleccionado) {
         let dirAnio = dirBaseSeleccionado;
-        // Si el usuario seleccionó la carpeta padre "09. REPORTES DE DISCREPANCIA", entrar/crear "2026"
+        // Si el usuario seleccionó la carpeta padre "09. REPORTES DE DISCREPANCIA", entrar/crear "2027"
         if (
-          dirBaseSeleccionado.name !== anioActual &&
+          dirBaseSeleccionado.name !== anioDestino &&
           dirBaseSeleccionado.name.toUpperCase().includes("REPORTES DE DISCREPANCIA")
         ) {
-          dirAnio = await dirBaseSeleccionado.getDirectoryHandle(anioActual, { create: true });
+          dirAnio = await dirBaseSeleccionado.getDirectoryHandle(anioDestino, { create: true });
         }
 
-        // 1. Crear o abrir dinámicamente la carpeta del mes (ej. "12. DICIEMBRE")
+        // 1. Crear o abrir dinámicamente la carpeta del mes (ej. "12. DICIEMBRE", "01. ENERO")
         const dirMes = await dirAnio.getDirectoryHandle(nombreCarpetaMes, { create: true });
 
         // Caché de subcarpetas de clasificación ("NO MEDICO" / "MEDICO SIN RS")
@@ -1413,11 +1426,11 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
           await writable.write(bufferExcel);
           await writable.close();
 
-          detalleGuardados.push(`• ${nombreCarpetaMes}\\${carpetaTipo}\\${nombreArchivo}`);
+          detalleGuardados.push(`• ${anioDestino}\\${nombreCarpetaMes}\\${carpetaTipo}\\${nombreArchivo}`);
         }
 
         mostrarCompletado(
-          "Archivos Excel Guardados",
+          `Archivos Excel Guardados (${anioDestino})`,
           `Se guardaron ${detalleGuardados.length} archivo(s) individualmente:\n${detalleGuardados.join("\n")}`
         );
         return;
@@ -1443,18 +1456,18 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
           .trim()
           .toUpperCase();
         const carpetaTipo = tipoP === "MEDICO SIN RS" ? "MEDICO SIN RS" : "NO MEDICO";
-        zip.file(`${nombreCarpetaMes}/${carpetaTipo}/${nombreHoja}.xlsx`, bufferExcel);
+        zip.file(`${anioDestino}/${nombreCarpetaMes}/${carpetaTipo}/${nombreHoja}.xlsx`, bufferExcel);
       }
 
       const zipBlob = await zip.generateAsync({ type: "blob" });
       const link = document.createElement("a");
       link.href = URL.createObjectURL(zipBlob);
-      link.download = `Reportes_Excel_${nombreCarpetaMes.replace(/\s+/g, "_")}.zip`;
+      link.download = `Reportes_Excel_${anioDestino}_${nombreCarpetaMes.replace(/\s+/g, "_")}.zip`;
       link.click();
 
       mostrarCompletado(
-        "Carpeta Excel Descargada",
-        `Se generó el ZIP con la estructura ${nombreCarpetaMes}\\(NO MEDICO / MEDICO SIN RS).`
+        `Carpeta Excel Descargada (${anioDestino})`,
+        `Se generó el ZIP con la estructura ${anioDestino}\\${nombreCarpetaMes}\\(NO MEDICO / MEDICO SIN RS).`
       );
     } catch (err) {
       // Si el handle guardado en IndexedDB dejó de existir, limpiarlo para volver a pedir carpeta
