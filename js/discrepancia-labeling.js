@@ -1340,7 +1340,21 @@ const pickedDir = await window.showDirectoryPicker({
         return false;
       }
 
-      await guardarHandleCarpetaReportes(pickedDir);
+await guardarHandleCarpetaReportes(pickedDir);
+      return pickedDir;
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        return false;
+      }
+      console.error("[Excel 2027] Error en showDirectoryPicker:", err);
+      mostrarErrorEstado(
+        "No se pudo abrir el explorador",
+        `No se pudo seleccionar la carpeta (${err?.name || "Error"}): ${err?.message || err}`
+      );
+      return false;
+    }
+  }
+
   btnExportarExcelHoja.addEventListener("click", async () => {
     const hojasGeneradas = obtenerNombresHojasGeneradas();
     if (hojasGeneradas.length === 0) {
