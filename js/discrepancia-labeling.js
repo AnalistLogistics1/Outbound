@@ -1323,8 +1323,8 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
     if (!confirmarCarpeta) return false; // Usuario canceló explícitamente
 
     try {
-      const pickedDir = await window.showDirectoryPicker({
-        id: "m3m_reportes_discrepancia_dir_2027",
+const pickedDir = await window.showDirectoryPicker({
+        id: "m3m_reportes_disc_dir_2027",
         mode: "readwrite"
       });
 
@@ -1341,11 +1341,6 @@ const rangeOrigen = wsOrigen["!ref"] ? XLSX.utils.decode_range(wsOrigen["!ref"])
       }
 
       await guardarHandleCarpetaReportes(pickedDir);
-      return pickedDir;
-    } catch {
-      return false;
-    }
-  }
   btnExportarExcelHoja.addEventListener("click", async () => {
     const hojasGeneradas = obtenerNombresHojasGeneradas();
     if (hojasGeneradas.length === 0) {
