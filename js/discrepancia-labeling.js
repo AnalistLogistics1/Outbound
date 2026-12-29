@@ -2916,14 +2916,14 @@ mostrarCompletado(
   }
 
   // =========================================================================
-  // 13. BOTÓN: CONSOLIDAR DATOS (APPEND SEGURO EN AMBOS CONSOLIDADOS 2026)
+  // 13. BOTÓN: CONSOLIDAR DATOS (APPEND SEGURO EN AMBOS CONSOLIDADOS 2027)
   // =========================================================================
   const RUTA_LOCAL_1 =
-    "C:\\Users\\AH2NAZZ\\3M\\DC ANDEAN REGION - 01. ACONDICIONADO\\09. REPORTES DE DISCREPANCIA\\CONSOLIDADO DE REPORTES DE DISCREPANCIAS 2026_LABELING.xlsx";
+    "C:\\Users\\AH2NAZZ\\3M\\DC ANDEAN REGION - 01. ACONDICIONADO\\09. REPORTES DE DISCREPANCIA\\CONSOLIDADO DE REPORTES DE DISCREPANCIAS 2027_LABELING.xlsx";
   const RUTA_LOCAL_2 =
-    "C:\\Users\\AGHTBZZ\\OneDrive - 3M\\IV. PERU\\04. VAS\\01. ACONDICIONADO\\09. REPORTES DE DISCREPANCIA\\CONSOLIDADO DE REPORTES DE DISCREPANCIAS 2026_LABELING.xlsx";
+    "C:\\Users\\AGHTBZZ\\OneDrive - 3M\\IV. PERU\\04. VAS\\01. ACONDICIONADO\\09. REPORTES DE DISCREPANCIA\\CONSOLIDADO DE REPORTES DE DISCREPANCIAS 2027_LABELING.xlsx";
   const RUTA_LOCAL_NIVEL2_LABELING =
-    "C:\\Users\\AH2NAZZ\\3M\\Complaint Management Andean Region - NIVEL 2 - LABELING\\2026\\CONSOLIDADO DE REPORTES DE DISCREPANCIAS 2026_LABELING.xlsx";
+    "C:\\Users\\AH2NAZZ\\OneDrive - 3M\\Complaint Management Andean Region - 2026\\CONSOLIDADO DE REPORTES DE DISCREPANCIAS 2027_LABELING.xlsx";
 
   const NS_EXCEL = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
   const NS_XML = "http://www.w3.org/XML/1998/namespace";
@@ -2977,7 +2977,7 @@ mostrarCompletado(
       );
     }
 
-    let fileHandle = await obtenerHandleConsolidadoPorClave("archivo_consolidado_labeling");
+    let fileHandle = await obtenerHandleConsolidadoPorClave("archivo_consolidado_labeling_2027");
     if (fileHandle) {
       try {
         let perm = await fileHandle.queryPermission({ mode: "readwrite" });
@@ -2993,8 +2993,8 @@ mostrarCompletado(
     }
 
     const confirmarSeleccion = await mostrarConfirmacionConLogo(
-      "Vincular Consolidado 1/2 (Acondicionado)",
-      `Seleccione el primer archivo existente:\nCONSOLIDADO DE REPORTES DE DISCREPANCIAS 2026_LABELING.xlsx\n\n• Ruta 1 (AH2NAZZ): ${RUTA_LOCAL_1}\n• Ruta 2 (AGHTBZZ): ${RUTA_LOCAL_2}\n\nSe agregará solo lo nuevo al final sin borrar lo existente.`,
+      "Vincular Consolidado 1/2 (Acondicionado - 2027)",
+      `Seleccione el primer archivo existente:\nCONSOLIDADO DE REPORTES DE DISCREPANCIAS 2027_LABELING.xlsx\n\n• Ruta 1 (AH2NAZZ): ${RUTA_LOCAL_1}\n• Ruta 2 (AGHTBZZ): ${RUTA_LOCAL_2}\n\nEl primer registro iniciará en la fila 3 y luego continuará desde la última fila con datos.`,
       "Seleccionar Archivo 1"
     );
 
@@ -3002,28 +3002,28 @@ mostrarCompletado(
 
     try {
       const [pickedHandle] = await window.showOpenFilePicker({
-        id: "m3m_consolidado_1",
+        id: "m3m_consolidado_1_2027",
         multiple: false,
         types: [
           {
-            description: "Excel Consolidado 3M (.xlsx)",
+            description: "Excel Consolidado 3M 2027 (.xlsx)",
             accept: {
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"]
             }
           }
         ]
       });
-      await guardarHandleConsolidadoPorClave("archivo_consolidado_labeling", pickedHandle);
+      await guardarHandleConsolidadoPorClave("archivo_consolidado_labeling_2027", pickedHandle);
       return pickedHandle;
     } catch {
       return null;
     }
   }
 
-  async function obtenerArchivoDestinoConsolidadoNivel2() {
+ async function obtenerArchivoDestinoConsolidadoNivel2() {
     if (!window.showOpenFilePicker) return null;
 
-    let fileHandle = await obtenerHandleConsolidadoPorClave("archivo_consolidado_labeling_nivel2");
+    let fileHandle = await obtenerHandleConsolidadoPorClave("archivo_consolidado_labeling_nivel2_2027");
     if (fileHandle) {
       try {
         let perm = await fileHandle.queryPermission({ mode: "readwrite" });
@@ -3039,8 +3039,8 @@ mostrarCompletado(
     }
 
     const confirmarSeleccion = await mostrarConfirmacionConLogo(
-      "Vincular Consolidado 2/2 (Nivel 2 - Labeling)",
-      `Seleccione ahora el segundo archivo existente:\nCONSOLIDADO DE REPORTES DE DISCREPANCIAS 2026_LABELING.xlsx\n\n• Ruta Nivel 2 Labeling:\n${RUTA_LOCAL_NIVEL2_LABELING}\n\nEl sistema guardará exactamente la misma información en ambos archivos.`,
+      "Vincular Consolidado 2/2 (Complaint Management - 2027)",
+      `Seleccione ahora el segundo archivo existente:\nCONSOLIDADO DE REPORTES DE DISCREPANCIAS 2027_LABELING.xlsx\n\n• Ruta Complaint Management:\n${RUTA_LOCAL_NIVEL2_LABELING}\n\nEl sistema guardará exactamente la misma información en ambos archivos desde la fila 3.`,
       "Seleccionar Archivo 2"
     );
 
@@ -3048,18 +3048,18 @@ mostrarCompletado(
 
     try {
       const [pickedHandle] = await window.showOpenFilePicker({
-        id: "m3m_consolidado_2_nivel2",
+        id: "m3m_consolidado_2_nivel2_2027",
         multiple: false,
         types: [
           {
-            description: "Excel Consolidado Nivel 2 Labeling (.xlsx)",
+            description: "Excel Consolidado Complaint Management 2027 (.xlsx)",
             accept: {
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"]
             }
           }
         ]
       });
-      await guardarHandleConsolidadoPorClave("archivo_consolidado_labeling_nivel2", pickedHandle);
+      await guardarHandleConsolidadoPorClave("archivo_consolidado_labeling_nivel2_2027", pickedHandle);
       return pickedHandle;
     } catch {
       return null;
@@ -3105,12 +3105,12 @@ mostrarCompletado(
     return Math.round((utcMs - Date.UTC(1899, 11, 30)) / 86400000);
   }
 
-  function obtenerUltimaFilaDom(sheetData) {
-    let maxRow = 2; // Fila 1 título, Fila 2 encabezados
+function obtenerUltimaFilaDom(sheetData) {
+    let maxRow = 2; // Fila 1 título, Fila 2 encabezados (primer registro siempre en fila 3)
     const rows = Array.from(sheetData.getElementsByTagNameNS(NS_EXCEL, "row"));
     for (const row of rows) {
       const rNum = parseInt(row.getAttribute("r"), 10);
-      if (isNaN(rNum)) continue;
+      if (isNaN(rNum) || rNum <= 2) continue;
 
       const cells = Array.from(row.getElementsByTagNameNS(NS_EXCEL, "c"));
       let tieneDato = false;
@@ -3306,7 +3306,12 @@ mostrarCompletado(
     const ns = doc.documentElement.namespaceURI || NS_EXCEL;
     const rows = Array.from(sheetData.getElementsByTagNameNS(ns, "row"));
 
-    const prevRow = rows.find((r) => parseInt(r.getAttribute("r"), 10) === rowNumber - 1);
+    // Solo heredar estilos de la fila anterior a partir de la fila 4
+    // (evita copiar el estilo de encabezado de la fila 2 al primer registro en fila 3)
+    const prevRow =
+      rowNumber > 3
+        ? rows.find((r) => parseInt(r.getAttribute("r"), 10) === rowNumber - 1)
+        : null;
     const estilosPrevios = {};
     if (prevRow) {
       Array.from(prevRow.getElementsByTagNameNS(ns, "c")).forEach((c) => {
@@ -3332,6 +3337,18 @@ mostrarCompletado(
       }
     }
 
+    // Si es la fila 3 (primer registro), conservar el estilo propio de sus celdas A..M sin relleno
+    if (rowNumber === 3 && obtenerEstiloSinRelleno) {
+      Array.from(targetRow.getElementsByTagNameNS(ns, "c")).forEach((c) => {
+        const m = (c.getAttribute("r") || "").match(/^([A-Z]+)/);
+        if (!m || colLetrasAIndice(m[1]) > 13) return;
+        const sActual = c.getAttribute("s");
+        if (sActual) {
+          estilosPrevios[m[1]] = obtenerEstiloSinRelleno(sActual);
+        }
+      });
+    }
+
     // Quitar cualquier formato/relleno aplicado a nivel de fila (<row s="..." customFormat="1">)
     targetRow.removeAttribute("s");
     targetRow.removeAttribute("customFormat");
@@ -3351,7 +3368,6 @@ mostrarCompletado(
 
     refrescarFormulasNO(doc, targetRow, rowNumber, obtenerEstiloSinRelleno);
   }
-
   function actualizarDimensionSegura(doc, sheetData, ultimaFilaEscrita) {
     const ns = doc.documentElement.namespaceURI || NS_EXCEL;
     const dimNode = doc.getElementsByTagNameNS(ns, "dimension")[0];
@@ -3705,7 +3721,7 @@ mostrarCompletado(
 
         mostrarCargando(
           "Consolidando Datos...",
-          "Guardando filas nuevas en ambos archivos Consolidado 2026 (Acondicionado y Nivel 2 - Labeling)..."
+          "Guardando filas nuevas en ambos archivos Consolidado 2027 (Acondicionado y Complaint Management)..."
         );
 
         const mesActual = obtenerMesActualEspanol();
@@ -3726,25 +3742,25 @@ mostrarCompletado(
 
         const resumen1 = await escribirConReintentoOneDrive(
           fileHandle1,
-          "archivo_consolidado_labeling",
+          "archivo_consolidado_labeling_2027",
           gruposPorHoja,
           mesActual,
           fechaHoy,
-          "Archivo 1: Acondicionado"
+          "Archivo 1: Acondicionado (2027)"
         );
 
         const resumen2 = await escribirConReintentoOneDrive(
           fileHandle2,
-          "archivo_consolidado_labeling_nivel2",
+          "archivo_consolidado_labeling_nivel2_2027",
           gruposPorHoja,
           mesActual,
           fechaHoy,
-          "Archivo 2: Nivel 2 - Labeling"
+          "Archivo 2: Complaint Management (2027)"
         );
 
         mostrarCompletado(
-          "Consolidado Actualizado (2 Archivos)",
-          `1) Acondicionado:\n${resumen1.join("\n")}\n\n2) Nivel 2 - Labeling (2026):\n${resumen2.join("\n")}`
+          "Consolidado 2027 Actualizado (2 Archivos)",
+          `1) Acondicionado (2027):\n${resumen1.join("\n")}\n\n2) Complaint Management (2027):\n${resumen2.join("\n")}`
         );
       } catch (err) {
         const detalleEtapa = err && err.etapaDetalle ? `${err.etapaDetalle}\n` : "";
